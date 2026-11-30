@@ -69,8 +69,8 @@ func runOnce(client *http.Client, base, key, model string) (string, string) {
 			"modelConfig": map[string]any{"maxTokens": 64},
 		}},
 	})
-	body.Write(run)
-	body.Write(invoke)
+	_, _ = body.Write(run)
+	_, _ = body.Write(invoke)
 
 	req, _ := http.NewRequest(http.MethodPost, base+cursor.RunRequestPath, &body)
 	req.Header.Set("content-type", cursor.ContentTypeConnectJSON)

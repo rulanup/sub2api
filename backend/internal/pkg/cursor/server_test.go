@@ -42,8 +42,8 @@ func clientRequest(t *testing.T, model string, inv *InvocationRequest) *bytes.Bu
 		"invokeModel": map[string]any{"invocationId": "inv-1", "request": inv},
 	})
 	require.NoError(t, err)
-	body.Write(run)
-	body.Write(invoke)
+	_, _ = body.Write(run)
+	_, _ = body.Write(invoke)
 	return &body
 }
 
@@ -117,7 +117,7 @@ func TestServerRejectsInvokeBeforeRun(t *testing.T) {
 		"invokeModel": map[string]any{"invocationId": "inv-1", "request": map[string]any{}},
 	})
 	require.NoError(t, err)
-	body.Write(invoke)
+	_, _ = body.Write(invoke)
 
 	resp, err := h2cClient().Post(srv.URL+RunRequestPath, ContentTypeConnectJSON, &body)
 	require.NoError(t, err)

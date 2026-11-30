@@ -116,8 +116,8 @@ func sendTurn(t *testing.T, client *http.Client, url string, invocation *Invocat
 		}},
 	})
 	require.NoError(t, err)
-	body.Write(run)
-	body.Write(invoke)
+	_, _ = body.Write(run)
+	_, _ = body.Write(invoke)
 
 	req, err := http.NewRequest(http.MethodPost, url+RunRequestPath, &body)
 	require.NoError(t, err)
