@@ -113,20 +113,23 @@ func (s *frameSink) flush() {
 	}
 }
 
-// requireHTTP2 rejects HTTP/1.1 outright.
+// prepareDuplex makes the exchange readable and writable at the same time.
 //
 // Both endpoints answer before the request body is finished (runReady unblocks
-// invokeModel). On HTTP/1.1, Go closes the request body once the response has
-// been written and flushed, so the next frame read fails with "invalid Read on
-// closed Body" - the duplex exchange cannot work there. HTTP/2 keeps the two
-// streams independent, so the guard simply turns a confusing mid-stream failure
-// into a clear status.
-func requireHTTP2(w http.ResponseWriter, r *http.Request) bool {
+// invokeModel). HTTP/2 keeps the two streams independent, so nothing is needed
+// there. On HTTP/1.1 Go closes the request body as soon as the response is
+// flushed, which turns the next frame read into "invalid Read on closed Body";
+// EnableFullDuplex is exactly the switch that lifts that restriction, and it is
+// the only way to serve deployments whose reverse proxy cannot speak h2c.
+//
+// A server that does not implement EnableFullDuplex (or refuses it) cannot host
+// the duplex exchange, so the caller answers with a clear status instead of
+// failing mid-stream.
+func prepareDuplex(w http.ResponseWriter, r *http.Request) error {
 	if r.ProtoMajor >= 2 {
-		return true
+		return nil
 	}
-	http.Error(w, "cursor: RunInference requires HTTP/2", http.StatusHTTPVersionNotSupported)
-	return false
+	return http.NewResponseController(w).EnableFullDuplex()
 }
 
 // ServeHTTP implements the duplex exchange.
@@ -135,7 +138,8 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	if !requireHTTP2(w, r) {
+	if err := prepareDuplex(w, r); err != nil {
+		http.Error(w, "cursor: RunInference requires a duplex-capable connection", http.StatusHTTPVersionNotSupported)
 		return
 	}
 	// One server serves both endpoints: the single-shot /Stream differs only in

@@ -54,7 +54,8 @@ func (s *Server) ServeStream(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	if !requireHTTP2(w, r) {
+	if err := prepareDuplex(w, r); err != nil {
+		http.Error(w, "cursor: Stream requires a duplex-capable connection", http.StatusHTTPVersionNotSupported)
 		return
 	}
 	flusher, _ := w.(http.Flusher)

@@ -801,6 +801,23 @@ func TestEmbeddedFrontendBypassesBareVideoAPIRoutes(t *testing.T) {
 	}
 }
 
+// Cursor's InferenceService must never be answered by the SPA fallback: the
+// frontend middleware runs before the router, so a missing bypass entry turns
+// every RunInference call into index.html instead of the protocol handler.
+func TestEmbeddedFrontendBypassesCursorInferenceService(t *testing.T) {
+	for _, path := range []string{
+		"/aiserver.v1.InferenceService/RunInference",
+		"/aiserver.v1.InferenceService/Stream",
+		"/aiserver.v1.InferenceService/AnyFutureMethod",
+	} {
+		require.True(t, shouldBypassEmbeddedFrontend(path), "path=%s", path)
+	}
+
+	// Prefix matching must stay anchored: a page that merely starts with the
+	// word "aiserver" is still a frontend route.
+	require.False(t, shouldBypassEmbeddedFrontend("/aiserver-docs"))
+}
+
 func TestEmbeddedFrontendBypassesBareAPIAliases(t *testing.T) {
 	for _, path := range []string{
 		"/chat/completions",

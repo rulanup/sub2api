@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/tls"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -91,15 +92,40 @@ var sharedH2CClient = &http.Client{Transport: &http2.Transport{
 
 func h2cClient() *http.Client { return sharedH2CClient }
 
-// HTTP/1.1 cannot carry this protocol: Go closes the request body as soon as
-// the response is flushed, which kills the duplex exchange. The guard turns a
-// confusing mid-stream failure into an explicit status.
-func TestServerRejectsHTTP1(t *testing.T) {
+// HTTP/1.1 deployments are the norm behind an nginx that cannot speak h2c, so
+// the exchange must work there too. EnableFullDuplex lifts Go's default "close
+// the request body once the response is flushed" rule; this test proves the
+// handler keeps reading client frames after runReady has been written.
+func TestServerServesOverHTTP1WithFullDuplex(t *testing.T) {
 	srv := httptest.NewServer(&Server{Upstream: &fakeUpstream{}})
 	defer srv.Close()
 
-	resp, err := http.Post(srv.URL+RunRequestPath, ContentTypeConnectJSON, bytes.NewReader(nil))
+	var body bytes.Buffer
+	run, err := EncodeJSONFrame(map[string]any{
+		"runRequest": map[string]any{
+			"conversationId": "http1-conv",
+			"requestedModel": map[string]any{"modelId": "claude-haiku-5-5"},
+		},
+	})
+	require.NoError(t, err)
+	invoke, err := EncodeJSONFrame(map[string]any{
+		"invokeModel": map[string]any{"invocationId": "http1-inv", "request": map[string]any{
+			"messages": []Message{{Role: RoleUser, Text: strPtr("hi")}},
+		}},
+	})
+	require.NoError(t, err)
+	_, _ = body.Write(run)
+	_, _ = body.Write(invoke)
+
+	resp, err := http.Post(srv.URL+RunRequestPath, ContentTypeConnectJSON, &body)
 	require.NoError(t, err)
 	defer func() { _ = resp.Body.Close() }()
-	require.Equal(t, http.StatusHTTPVersionNotSupported, resp.StatusCode)
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+	require.Equal(t, 1, resp.ProtoMajor, "must have stayed on HTTP/1.1")
+
+	// Reading to completion proves the handler consumed invokeModel after the
+	// response had already been flushed.
+	payload, err := io.ReadAll(resp.Body)
+	require.NoError(t, err)
+	require.Contains(t, string(payload), "runReady")
 }
