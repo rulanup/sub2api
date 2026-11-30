@@ -7,6 +7,7 @@ import (
 	"github.com/Wei-Shaw/sub2api/internal/config"
 	"github.com/Wei-Shaw/sub2api/internal/domain"
 	"github.com/Wei-Shaw/sub2api/internal/handler"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/cursor"
 	pkghttputil "github.com/Wei-Shaw/sub2api/internal/pkg/httputil"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/requestmodel"
 	"github.com/Wei-Shaw/sub2api/internal/server/middleware"
@@ -208,6 +209,16 @@ func RegisterGatewayRoutes(
 			next(c)
 		}
 	}
+
+	// Cursor InferenceService: the Cursor client speaks a duplex Connect stream,
+	// so the protocol handler takes over the connection itself. It deliberately
+	// skips the JSON body limit and body-reading middleware: the request body is
+	// a live stream, not a bufferable document. Authentication reuses the same
+	// API key middleware as /v1.
+	r.POST(cursor.RunRequestPath, gin.HandlerFunc(apiKeyAuth), h.Gateway.CursorRunInference)
+	// The single-shot endpoint Cursor uses for turns without tools; the same
+	// handler dispatches on the path suffix, so both share one server value.
+	r.POST(cursor.StreamPath, gin.HandlerFunc(apiKeyAuth), h.Gateway.CursorRunInference)
 
 	// API网关（Claude API兼容）
 	gateway := r.Group("/v1")
