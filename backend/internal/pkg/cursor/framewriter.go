@@ -31,7 +31,10 @@ var frameBufferPool = sync.Pool{New: func() any { return NewFrameBuffer() }}
 // WriteFrame writes one Connect envelope to w without copying the payload.
 // Steady-state calls perform no allocation.
 func WriteFrame(w io.Writer, flags uint8, payload []byte) error {
-	buffer := frameBufferPool.Get().(*FrameBuffer)
+	buffer, _ := frameBufferPool.Get().(*FrameBuffer)
+	if buffer == nil {
+		buffer = NewFrameBuffer()
+	}
 	defer frameBufferPool.Put(buffer)
 	buffer.framed = AppendFrame(buffer.framed[:0], flags, payload)
 	_, err := w.Write(buffer.framed)

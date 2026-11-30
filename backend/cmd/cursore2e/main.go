@@ -103,8 +103,8 @@ func send(client *http.Client, base, key, model string, messages []cursor.Messag
 	invoke, _ := cursor.EncodeJSONFrame(map[string]any{
 		"invokeModel": map[string]any{"invocationId": "e2e-inv", "request": request},
 	})
-	body.Write(run)
-	body.Write(invoke)
+	_, _ = body.Write(run)
+	_, _ = body.Write(invoke)
 
 	return doRequest(client, base+cursor.RunRequestPath, key, &body, true)
 }
@@ -118,7 +118,7 @@ func sendStream(client *http.Client, base, key, model string) result {
 		"conversationId": "e2e-stream",
 		"invocationId":   "e2e-stream-inv",
 	})
-	body.Write(frame)
+	_, _ = body.Write(frame)
 	return doRequest(client, base+cursor.StreamPath, key, &body, false)
 }
 
