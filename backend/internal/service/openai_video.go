@@ -311,7 +311,7 @@ func (s *OpenAIGatewayService) ForwardOpenAIVideo(ctx context.Context, c *gin.Co
 	if endpoint != OpenAIVideoEndpointContent {
 		req.Header.Set("Accept", "application/json")
 	}
-	account.ApplyHeaderOverrides(req.Header)
+	account.ApplyHeaderOverrides(req.Context(), req.Header)
 	proxy := ""
 	if account.ProxyID != nil && account.Proxy != nil {
 		proxy = account.Proxy.URL()

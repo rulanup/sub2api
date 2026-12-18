@@ -249,9 +249,9 @@ type CreateGroupRequest struct {
 	// 固定账号 manifest 配置；创建路径禁止开启，仅编辑可配置。
 	CodexModelsManifestConfig service.GroupCodexModelsManifestConfig `json:"codex_models_manifest_config"`
 	// 分组级系统提示词注入（inherit/on/off；空字符串等于 inherit）。
-	SystemPromptEnabled *string            `json:"system_prompt_enabled"`
-	SystemPrompt        *string            `json:"system_prompt"`
-	SystemPromptMode    *string            `json:"system_prompt_mode"`
+	SystemPromptEnabled *string `json:"system_prompt_enabled"`
+	SystemPrompt        *string `json:"system_prompt"`
+	SystemPromptMode    *string `json:"system_prompt_mode"`
 	// 分组级安全审查开关（inherit/on/off）。
 	SecurityAuditEnabled *string `json:"security_audit_enabled"`
 	// 分组 RPM 上限（0 = 不限制）
@@ -333,9 +333,9 @@ type UpdateGroupRequest struct {
 	// 固定账号 manifest 配置；nil 表示不修改。
 	CodexModelsManifestConfig *service.GroupCodexModelsManifestConfig `json:"codex_models_manifest_config"`
 	// 分组级系统提示词注入（nil 不修改；inherit/on/off）。
-	SystemPromptEnabled *string            `json:"system_prompt_enabled"`
-	SystemPrompt        *string            `json:"system_prompt"`
-	SystemPromptMode    *string            `json:"system_prompt_mode"`
+	SystemPromptEnabled *string `json:"system_prompt_enabled"`
+	SystemPrompt        *string `json:"system_prompt"`
+	SystemPromptMode    *string `json:"system_prompt_mode"`
 	// 分组级安全审查开关（nil 不修改；inherit/on/off）。
 	SecurityAuditEnabled *string `json:"security_audit_enabled"`
 	// 分组 RPM 上限（0 = 不限制）；nil 表示未提供不改动

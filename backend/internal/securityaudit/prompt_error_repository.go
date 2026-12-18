@@ -17,27 +17,27 @@ import (
 var ErrPromptErrorNotFound = errors.New("prompt error record not found")
 
 type PromptErrorRecord struct {
-	ID                  int64     `json:"id"`
-	RequestID           string    `json:"request_id"`
-	UserID              *int64    `json:"user_id"`
-	UsernameSnapshot    string    `json:"username_snapshot"`
-	UserEmailSnapshot   string    `json:"user_email_snapshot"`
-	APIKeyID            *int64    `json:"api_key_id"`
-	APIKeyNameSnapshot  string    `json:"api_key_name_snapshot"`
-	GroupID             *int64    `json:"group_id"`
-	GroupName           string    `json:"group_name"`
-	Provider            string    `json:"provider"`
-	Endpoint            string    `json:"endpoint"`
-	Protocol            string    `json:"protocol"`
-	Model               string    `json:"model"`
-	PromptHash          string    `json:"prompt_hash"`
-	FullPrompt          string    `json:"full_prompt"`
-	PromptLength        int       `json:"prompt_length"`
-	MessageCount        int       `json:"message_count"`
-	ErrorStatus         int       `json:"error_status"`
-	ErrorBody           string    `json:"error_body"`
-	ErrorType           string    `json:"error_type"`
-	CreatedAt           time.Time `json:"created_at"`
+	ID                 int64     `json:"id"`
+	RequestID          string    `json:"request_id"`
+	UserID             *int64    `json:"user_id"`
+	UsernameSnapshot   string    `json:"username_snapshot"`
+	UserEmailSnapshot  string    `json:"user_email_snapshot"`
+	APIKeyID           *int64    `json:"api_key_id"`
+	APIKeyNameSnapshot string    `json:"api_key_name_snapshot"`
+	GroupID            *int64    `json:"group_id"`
+	GroupName          string    `json:"group_name"`
+	Provider           string    `json:"provider"`
+	Endpoint           string    `json:"endpoint"`
+	Protocol           string    `json:"protocol"`
+	Model              string    `json:"model"`
+	PromptHash         string    `json:"prompt_hash"`
+	FullPrompt         string    `json:"full_prompt"`
+	PromptLength       int       `json:"prompt_length"`
+	MessageCount       int       `json:"message_count"`
+	ErrorStatus        int       `json:"error_status"`
+	ErrorBody          string    `json:"error_body"`
+	ErrorType          string    `json:"error_type"`
+	CreatedAt          time.Time `json:"created_at"`
 }
 
 type PromptErrorFilter struct {

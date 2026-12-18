@@ -121,6 +121,7 @@ func ProvideGatewayHandler(
 	coordinator *securityaudit.Coordinator,
 	promptErrorService *securityaudit.PromptErrorService,
 	geminiCachedContentService *service.GeminiCachedContentService,
+	openAIHandler *OpenAIGatewayHandler,
 ) *GatewayHandler {
 	h := NewGatewayHandler(gatewayService, openAIGatewayService, geminiCompatService, antigravityGatewayService,
 		userService, concurrencyService, billingCacheService, usageService, apiKeyService, usageRecordWorkerPool,
@@ -128,6 +129,7 @@ func ProvideGatewayHandler(
 	h.securityAuditCoordinator = coordinator
 	h.promptErrorService = promptErrorService
 	h.geminiCachedContentService = geminiCachedContentService
+	h.openAIHandler = openAIHandler
 	return h
 }
 

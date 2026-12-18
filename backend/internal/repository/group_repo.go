@@ -173,14 +173,14 @@ func createGroupRecord(ctx context.Context, client *dbent.Client, groupIn *servi
 
 	if groupIn.I18n != nil {
 		builder = builder.SetI18n(groupIn.I18n)
-	if groupIn.SystemPromptEnabled != nil {
-		builder = builder.SetSystemPromptEnabled(*groupIn.SystemPromptEnabled)
-	}
-	if groupIn.SecurityAuditEnabled != nil {
-		builder = builder.SetSecurityAuditEnabled(*groupIn.SecurityAuditEnabled)
-	}
-	builder = builder.SetSystemPrompt(groupIn.SystemPrompt)
-	builder = builder.SetSystemPromptMode(groupIn.SystemPromptMode)
+		if groupIn.SystemPromptEnabled != nil {
+			builder = builder.SetSystemPromptEnabled(*groupIn.SystemPromptEnabled)
+		}
+		if groupIn.SecurityAuditEnabled != nil {
+			builder = builder.SetSecurityAuditEnabled(*groupIn.SecurityAuditEnabled)
+		}
+		builder = builder.SetSystemPrompt(groupIn.SystemPrompt)
+		builder = builder.SetSystemPromptMode(groupIn.SystemPromptMode)
 	}
 
 	created, err := builder.Save(ctx)

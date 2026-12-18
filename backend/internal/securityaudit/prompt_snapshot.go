@@ -704,7 +704,12 @@ func normalizedPromptSegments(values []promptSegment) []promptSegment {
 		if value.messageStart {
 			boundaryPending = true
 		}
-		value.text = strings.TrimSpace(value.text)
+		// Inline base64 images serialized into ordinary text (for example a
+		// summarized history JSON) are replaced by a placeholder before the
+		// scanner sees them, so one embedded image cannot turn into hundreds of
+		// chunks racing the shared prompt-guard deadline. Text is never
+		// truncated here: everything the upstream receives is still audited.
+		value.text = sanitizePromptAuditText(strings.TrimSpace(value.text))
 		if value.text != "" {
 			if boundaryPending {
 				value.messageStart = true

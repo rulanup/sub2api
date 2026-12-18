@@ -305,6 +305,15 @@ export default {
     ccsClientSelect: {
       title: '选择客户端',
       description: '请选择本次导入的客户端。',
+      transportTitle: '选择 Codex 传输方式',
+      codexHttp: 'Codex CLI (HTTP)',
+      codexHttpDesc: '使用 HTTP 流式传输',
+      codexWebSocket: 'Codex CLI (WebSocket)',
+      codexWebSocketDesc: '需要网关及所用反向代理支持 WebSocket',
+      claudeCode: 'Claude Code',
+      claudeCodeDesc: '导入为 Claude Code 配置',
+      geminiCli: 'Gemini CLI',
+      geminiCliDesc: '导入为 Gemini CLI 配置',
       clients: {
         claude: {
           label: 'Claude Code',
@@ -313,6 +322,14 @@ export default {
         codex: {
           label: 'Codex',
           description: '导入 Codex 供应商'
+        },
+        'codex-http': {
+          label: 'Codex CLI (HTTP)',
+          description: '通过 HTTP 流式传输导入 Codex 供应商'
+        },
+        'codex-websocket': {
+          label: 'Codex CLI (WebSocket)',
+          description: '通过 WebSocket 导入 Codex 供应商'
         },
         opencode: {
           label: 'OpenCode',
@@ -414,6 +431,7 @@ export default {
     model: '模型',
     requestedModel: '请求',
     upstreamModel: '上游',
+    responseModel: '实际响应模型',
 	  sentUpstreamModel: '发往上游',
 	  upstreamResponseModel: '上游响应',
 	  upstreamModelMismatch: '上游响应模型不一致',
@@ -492,6 +510,7 @@ export default {
     original: '原始',
     billed: '计费',
     noRecords: '未找到使用记录，请尝试调整筛选条件。',
+    statsUnavailable: '用量统计暂不可用',
     failedToLoad: '加载使用记录失败',
     noDataToExport: '没有可导出的数据',
     exportSuccess: '使用数据导出成功',
@@ -556,7 +575,8 @@ export default {
       zhipu: '智谱 GLM',
       deepseek: 'DeepSeek',
       minimax: 'MiniMax',
-      opencode_go: 'OpenCode'
+      opencode_go: 'OpenCode',
+      ollama_cloud: 'Ollama Cloud'
     },
     // 检查模式（监控条目的工作方式）
     checkMode: {

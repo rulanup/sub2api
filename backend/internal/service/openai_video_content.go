@@ -74,7 +74,7 @@ func (s *OpenAIGatewayService) forwardOpenAIVideoResultURL(ctx context.Context, 
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
 	req.Header.Set("Accept", "application/json")
-	account.ApplyHeaderOverrides(req.Header)
+	account.ApplyHeaderOverrides(req.Context(), req.Header)
 	proxy := ""
 	if account.ProxyID != nil && account.Proxy != nil {
 		proxy = account.Proxy.URL()
@@ -108,7 +108,7 @@ func (s *OpenAIGatewayService) forwardOpenAIVideoResultURL(ctx context.Context, 
 	var dl *http.Response
 	if strings.EqualFold(target.Host, baseURL.Host) {
 		dlReq.Header.Set("Authorization", "Bearer "+token)
-		account.ApplyHeaderOverrides(dlReq.Header)
+		account.ApplyHeaderOverrides(dlReq.Context(), dlReq.Header)
 		dl, err = s.httpUpstream.Do(dlReq, proxy, account.ID, account.Concurrency)
 	} else {
 		client := openAIVideoCDNClient(proxy)

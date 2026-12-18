@@ -4,21 +4,38 @@ import { buildCodexApiKeyAuthConfig } from '@/utils/codexAuthConfig'
 export const OPENAI_CC_SWITCH_CODEX_MODEL = 'gpt-6.1-sol'
 export const GROK_CC_SWITCH_MODEL = 'grok-4.5'
 
-export type CcSwitchClientType = 'claude' | 'codex' | 'opencode' | 'gemini' | 'grokbuild'
+/**
+ * Client targets offered by CC-Switch. `codex` is the plain Codex provider
+ * (CC Switch decides the transport on its own), while `codex-http` and
+ * `codex-websocket` pin the Codex transport explicitly.
+ */
+export type CcSwitchClientType =
+  | 'claude'
+  | 'codex'
+  | 'codex-http'
+  | 'codex-websocket'
+  | 'opencode'
+  | 'gemini'
+  | 'grokbuild'
+
+/** CC-Switch application identifiers (the `app` deeplink parameter). */
+export type CcSwitchAppType = 'claude' | 'codex' | 'opencode' | 'gemini' | 'grokbuild'
 
 export const CC_SWITCH_TARGETS_BY_PLATFORM: Readonly<
   Partial<Record<GroupPlatform, readonly CcSwitchClientType[]>>
 > = {
   anthropic: ['claude'],
-  openai: ['claude', 'codex', 'opencode'],
+  openai: ['claude', 'codex', 'codex-http', 'codex-websocket', 'opencode'],
   gemini: ['gemini'],
   antigravity: ['claude', 'gemini'],
   grok: ['grokbuild', 'opencode'],
-  composite: []
+  // Composite keys serve /v1/messages, /v1/responses and /v1beta, so the client
+  // picked in the import dialog decides the CC Switch app.
+  composite: ['claude', 'codex-http', 'gemini']
 }
 
 export interface CcSwitchImportConfig {
-  app: CcSwitchClientType
+  app: CcSwitchAppType
   endpoint: string
   model?: string
   usageBaseUrl?: string
@@ -73,6 +90,8 @@ export function resolveCcSwitchImportConfig(
             usageBaseUrl: root
           }
         : {
+            // codex, codex-http and codex-websocket all map onto the Codex app;
+            // the transport is carried by the embedded Codex configuration.
             app: 'codex',
             endpoint: root,
             model: OPENAI_CC_SWITCH_CODEX_MODEL
@@ -80,14 +99,31 @@ export function resolveCcSwitchImportConfig(
     case 'gemini':
       return { app: 'gemini', endpoint: root }
     case 'antigravity':
-      return { app: clientType, endpoint: `${root}/antigravity` }
+      return {
+        app: clientType === 'gemini' ? 'gemini' : 'claude',
+        endpoint: `${root}/antigravity`
+      }
     case 'grok':
       return {
-        app: clientType,
+        app: clientType === 'opencode' ? 'opencode' : 'grokbuild',
         endpoint: `${root}/v1`,
         model: GROK_CC_SWITCH_MODEL,
         usageBaseUrl: root
       }
+    case 'composite':
+      // Composite keys serve /v1/messages, /v1/responses and /v1beta, so the
+      // client chosen in the import dialog decides the CC Switch app.
+      if (clientType === 'gemini') {
+        return { app: 'gemini', endpoint: root }
+      }
+      if (clientType === 'codex-http' || clientType === 'codex-websocket') {
+        return {
+          app: 'codex',
+          endpoint: root,
+          model: OPENAI_CC_SWITCH_CODEX_MODEL
+        }
+      }
+      return { app: 'claude', endpoint: root }
     default:
       return null
   }
@@ -201,6 +237,12 @@ export function buildCcSwitchImportDeeplink(input: CcSwitchImportDeeplinkInput):
   if (config.app === 'codex') {
     // CC Switch's embedded-config import preserves provider auth and headers.
     // It deliberately leaves global [features] settings to the user.
+    // The transport flag is only written when the caller pinned one; the plain
+    // `codex` target leaves the choice to CC Switch.
+    const transport =
+      input.clientType === 'codex-http' || input.clientType === 'codex-websocket'
+        ? `supports_websockets = ${input.clientType === 'codex-websocket'}\n`
+        : ''
     const codexConfig = `model_provider = "sub2api"
 model = ${JSON.stringify(config.model)}
 web_search = "live"
@@ -209,7 +251,7 @@ web_search = "live"
 name = "Sub2API"
 base_url = ${JSON.stringify(config.endpoint)}
 wire_api = "responses"
-${buildCodexApiKeyAuthConfig(input.apiKey)}
+${transport}${buildCodexApiKeyAuthConfig(input.apiKey)}
 `
     const payload = JSON.stringify({ config: codexConfig })
     const bytes = new TextEncoder().encode(payload)
