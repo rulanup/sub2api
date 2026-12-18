@@ -158,18 +158,26 @@
             <button
               type="button"
               class="tab !px-2 !py-1 text-xs"
-              :class="trendView === 'pulse' ? 'tab-active' : ''"
-              @click="trendView = 'pulse'"
+              :class="trendView === 'pulse' && !channelCards ? 'tab-active' : ''"
+              @click="channelCards = false; trendView = 'pulse'"
             >
               {{ t('channelMonitorV2.trendView.pulse') }}
             </button>
             <button
               type="button"
               class="tab !px-2 !py-1 text-xs"
-              :class="trendView === 'line' ? 'tab-active' : ''"
-              @click="trendView = 'line'"
+              :class="trendView === 'line' && !channelCards ? 'tab-active' : ''"
+              @click="channelCards = false; trendView = 'line'"
             >
               {{ t('channelMonitorV2.trendView.line') }}
+            </button>
+            <button
+              type="button"
+              class="tab !px-2 !py-1 text-xs"
+              :class="channelCards ? 'tab-active' : ''"
+              @click="channelCards = true"
+            >
+              {{ t('channelMonitorV2.trendView.channels') }}
             </button>
           </div>
 
@@ -249,10 +257,17 @@
 
       <div class="relative min-h-[320px]">
         <MonitorTrendChart
-          v-if="trendView === 'line'"
+          v-if="trendView === 'line' && !channelCards"
           :trend="snapshot?.trend || []"
           :coverage="snapshot?.coverage || null"
           :loading="loading && !snapshot"
+        />
+        <ChannelStatusCards
+          v-if="channelCards && matrix"
+          :rows="matrixRows"
+          :health-mode="healthMode"
+          :group-by="matrixGroupBy"
+          :bucket-seconds="matrix.coverage.bucket_seconds"
         />
         <RelayPulseMatrix
           v-else-if="matrix"
@@ -470,6 +485,7 @@ import MetricCell from '@/features/channel-monitor-v2/MetricCell.vue'
 import MonitorRankBadge from '@/features/channel-monitor-v2/MonitorRankBadge.vue'
 import MonitorTrendChart from '@/features/channel-monitor-v2/MonitorTrendChart.vue'
 import RelayPulseMatrix from '@/features/channel-monitor-v2/RelayPulseMatrix.vue'
+import ChannelStatusCards from '@/features/channel-monitor-v2/ChannelStatusCards.vue'
 import { useAuthStore } from '@/stores/auth'
 import { useAppStore } from '@/stores/app'
 import { extractApiErrorMessage } from '@/utils/apiError'
@@ -555,6 +571,9 @@ const activeTab = ref<Tab>(parseTab(route.query.tab, showUserRanking.value))
 const matrixGroupBy = ref<MonitorMatrixGroupBy>(parseMatrixGroupBy(route.query.group_by))
 const healthMode = ref<HealthMode>(parseHealthMode(route.query.health_mode))
 const trendView = ref<TrendView>(parseTrendView(route.query.trend_view))
+// Channel cards replace the pulse matrix with a per-platform card layout that
+// surfaces the group multiplier and per-interval detail.
+const channelCards = ref(false)
 const dimensions = ref<MonitorDimensions>({ platforms: [], groups: [], models: [] })
 const snapshot = ref<MonitorSnapshot | null>(null)
 const matrix = ref<MonitorMatrixResponse | null>(null)

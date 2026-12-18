@@ -41,6 +41,12 @@ export interface MonitorMetric {
   rpm: number
   tpm: number
   error_rate: number
+  /**
+   * Share of traffic-bearing buckets that were not critical.
+   * Buckets without traffic are excluded from the denominator, so an idle
+   * channel yields undefined (displayed as "no data") rather than 0% or 100%.
+   */
+  availability_rate?: number
   cache_rate: number
   cache_rate_numerator: number
   cache_rate_denominator: number
@@ -162,6 +168,8 @@ export interface MonitorMatrixRow {
   platform: string
   group_id?: number
   group_name?: string
+  /** groups.rate_multiplier — shown next to the channel name (e.g. "x1.5"). */
+  group_rate_multiplier?: number
   model?: string
   metrics: MonitorMetric
   health: MonitorHealth

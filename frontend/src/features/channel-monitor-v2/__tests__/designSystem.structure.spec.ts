@@ -100,6 +100,7 @@ describe('channel-monitor-v2 design system structure', () => {
       'features/channel-monitor-v2/MonitorTrendChart.vue',
       'features/channel-monitor-v2/RelayPulseMatrix.vue',
       'features/channel-monitor-v2/FilterMultiSelect.vue',
+      'features/channel-monitor-v2/ChannelStatusCards.vue',
     ]
 
     for (const file of files) {

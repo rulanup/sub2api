@@ -1,0 +1,324 @@
+const i18nT = (key: string, params?: Record<string, unknown>) => {
+  const map: Record<string, string> = {
+    'channelMonitorV2.cards.title': '渠道状态',
+    'channelMonitorV2.cards.description': '按平台分组的渠道卡片',
+    'channelMonitorV2.cards.emptyTitle': '没有渠道卡片',
+    'channelMonitorV2.cards.noData': '无数据',
+    'channelMonitorV2.cards.availabilityValue': '可用率 {value}',
+    'channelMonitorV2.cards.successRateValue': '成功率 {value}',
+    'channelMonitorV2.cards.blindTokenValue': '盲 Token {value}',
+    'channelMonitorV2.cards.close': '关闭',
+    'channelMonitorV2.cards.stateHealthy': '正常',
+    'channelMonitorV2.cards.stateDegraded': '性能下降',
+    'channelMonitorV2.cards.stateCritical': '服务异常',
+    'channelMonitorV2.cards.stateNoTraffic': '无请求',
+    'channelMonitorV2.cards.stateUnknown': '未知',
+    'channelMonitorV2.cards.descriptionHealthy': '该时段渠道运行正常',
+    'channelMonitorV2.cards.descriptionDegraded': '盲 Token 等待时间超过了设定值',
+    'channelMonitorV2.cards.descriptionCritical': '网关或上游服务暂时不可用',
+    'channelMonitorV2.cards.descriptionNoTraffic': '该时段没有请求流量',
+    'channelMonitorV2.cards.descriptionUnknown': '样本不足，暂时无法判定健康状态',
+    'channelMonitorV2.cards.detailBlindToken': '盲 Token 中位数',
+    'channelMonitorV2.cards.detailSuccessRate': '成功率',
+    'channelMonitorV2.cards.detailErrorRate': '错误率',
+    'channelMonitorV2.cards.detailChannel': '渠道',
+    'channelMonitorV2.empty.description': '调整时间范围或筛选条件',
+    'channelMonitorV2.bucket.minutes': '{count} 分钟粒度',
+    'channelMonitorV2.bucket.hours': '{count} 小时粒度',
+    'channelMonitorV2.bucket.days': '{count} 天粒度',
+  }
+  const template = map[key] || key
+  return template.replace(/\{(\w+)\}/g, (_, name) => String(params?.[name] ?? ''))
+}
+
+vi.mock('vue-i18n', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('vue-i18n')>()
+  return {
+    ...actual,
+    useI18n: () => ({
+      t: i18nT,
+      te: (key: string) => key.startsWith('channelMonitorV2.'),
+      locale: { value: 'zh' },
+    }),
+  }
+})
+import { mount } from '@vue/test-utils'
+import { afterEach, describe, expect, it } from 'vitest'
+import ChannelStatusCards from '../ChannelStatusCards.vue'
+import {
+  bucketState,
+  channelState,
+  formatAvailability,
+  formatRateMultiplier,
+  weightedAvailability,
+} from '../channelStatusCards'
+import type { MonitorHealth, MonitorMatrixRow, MonitorMetric } from '@/api/channelMonitorV2'
+
+const thresholds = {
+  minimum_sample: 50,
+  warning_error_rate: 0.05,
+  critical_error_rate: 0.2,
+  target_ttft_ms: 3000,
+  warning_ttft_ms: 3000,
+  critical_ttft_ms: 10000,
+  warning_cache_rate: 0,
+  critical_cache_rate: 0,
+  error_weight: 0.6,
+  ttft_weight: 0.2,
+  cache_weight: 0.2,
+}
+
+const health = (overall: string, score = 90): MonitorHealth => ({
+  overall: overall as MonitorHealth['overall'],
+  error_rate: overall as MonitorHealth['error_rate'],
+  ttft: overall as MonitorHealth['ttft'],
+  cache: 'unknown',
+  score,
+  minimum_sample: 50,
+  thresholds,
+})
+
+const metrics = (requestCount: number, overrides: Partial<MonitorMetric> = {}): MonitorMetric => ({
+  success_requests: requestCount ? Math.round(requestCount * 0.9) : 0,
+  error_requests: requestCount ? Math.round(requestCount * 0.1) : 0,
+  request_count: requestCount,
+  token_count: 0,
+  rpm: requestCount ? 1 : 0,
+  tpm: requestCount ? 10 : 0,
+  error_rate: requestCount ? 0.1 : 0,
+  cache_rate: 0.5,
+  cache_rate_numerator: 0,
+  cache_rate_denominator: 0,
+  ttft: { sample_count: requestCount, p50_ms: 420, p90_ms: null, p95_ms: null, avg_ms: 420 },
+  duration: { sample_count: requestCount, p50_ms: 900, p90_ms: null, p95_ms: null, avg_ms: 900 },
+  ...overrides,
+})
+
+const bucket = (start: string, requestCount: number, overall: string) => ({
+  bucket_start: start,
+  metrics: metrics(requestCount),
+  health: health(overall, overall === 'critical' ? 10 : 90),
+})
+
+const row = (overrides: Partial<MonitorMatrixRow> = {}): MonitorMatrixRow => ({
+  platform: 'openai',
+  group_id: 7,
+  group_name: 'Codex Pro',
+  group_rate_multiplier: 1.5,
+  metrics: metrics(100, { availability_rate: 0.92 }),
+  health: health('healthy'),
+  buckets: [bucket('2026-09-01T10:00:00Z', 60, 'healthy')],
+  ...overrides,
+})
+
+// The detail dialog is teleported to document.body; drop it between tests so a
+// stale dialog from an earlier case cannot be picked up by the next one.
+afterEach(() => {
+  document.body.innerHTML = ''
+})
+
+describe('ChannelStatusCards', () => {
+  it('groups channels by platform and shows the rate multiplier badge', () => {
+    const wrapper = mount(ChannelStatusCards, {
+      props: { rows: [row()], bucketSeconds: 300 },
+      attachTo: document.body,
+      global: { stubs: { Icon: true } },
+    })
+
+    expect(wrapper.text()).toContain('OpenAI')
+    expect(wrapper.find('[data-platform="openai"]').exists()).toBe(true)
+    expect(wrapper.text()).toContain('Codex Pro')
+    expect(wrapper.text()).toContain('×1.5')
+  })
+
+  it('formats the multiplier without trailing zeros and hides it when absent', () => {
+    const whole = mount(ChannelStatusCards, {
+      props: { rows: [row({ group_rate_multiplier: 1 })] },
+      attachTo: document.body,
+      global: { stubs: { Icon: true } },
+    })
+    expect(whole.text()).toContain('×1')
+    expect(whole.text()).not.toContain('×1.0')
+
+    const none = mount(ChannelStatusCards, {
+      props: { rows: [row({ group_rate_multiplier: undefined })] },
+      attachTo: document.body,
+      global: { stubs: { Icon: true } },
+    })
+    expect(none.text()).not.toContain('×')
+  })
+
+  it('shows no-data instead of a misleading percentage when availability is missing', () => {
+    const wrapper = mount(ChannelStatusCards, {
+      props: { rows: [row({ metrics: metrics(100) })] },
+      attachTo: document.body,
+      global: { stubs: { Icon: true } },
+    })
+
+    expect(wrapper.text()).toContain('无数据')
+    expect(wrapper.text()).not.toContain('92.0%')
+  })
+
+  it('renders one pulse cell per bucket and opens the interval detail dialog', async () => {
+    const wrapper = mount(ChannelStatusCards, {
+      props: {
+        rows: [
+          row({
+            buckets: [
+              bucket('2026-09-01T10:00:00Z', 60, 'healthy'),
+              bucket('2026-09-01T10:05:00Z', 0, 'unknown'),
+              bucket('2026-09-01T10:10:00Z', 60, 'critical'),
+            ],
+          }),
+        ],
+        bucketSeconds: 300,
+      },
+      attachTo: document.body,
+      global: { stubs: { Icon: true } },
+    })
+
+    const cells = wrapper.findAll('.pulse-cell')
+    expect(cells).toHaveLength(3)
+
+    await cells[2].trigger('click')
+    const dialog = document.body.querySelector('[role="dialog"]')
+    expect(dialog).not.toBeNull()
+    expect(dialog!.textContent).toContain('服务异常')
+    expect(dialog!.textContent).toContain('Codex Pro')
+  })
+
+  it('reports the degraded interval as a performance drop', async () => {
+    const wrapper = mount(ChannelStatusCards, {
+      props: {
+        rows: [row({ buckets: [bucket('2026-09-01T10:00:00Z', 60, 'warning')] })],
+        bucketSeconds: 300,
+      },
+      attachTo: document.body,
+      global: { stubs: { Icon: true } },
+    })
+
+    await wrapper.findAll('.pulse-cell')[0].trigger('click')
+    const dialog = document.body.querySelector('[role="dialog"]')
+    expect(dialog).not.toBeNull()
+    expect(dialog!.textContent).toContain('性能下降')
+    expect(dialog!.textContent).toContain('盲 Token 等待时间超过了设定值')
+  })
+
+  it('keeps channels of different platforms in separate cards', () => {
+    const wrapper = mount(ChannelStatusCards, {
+      props: {
+        rows: [
+          row(),
+          row({ platform: 'gemini', group_id: 9, group_name: 'Gemini Ultra', group_rate_multiplier: undefined }),
+        ],
+      },
+      attachTo: document.body,
+      global: { stubs: { Icon: true } },
+    })
+
+    const cards = wrapper.findAll('article.platform-card')
+    expect(cards).toHaveLength(2)
+    expect(cards[0].attributes('data-platform')).toBe('openai')
+    expect(cards[1].attributes('data-platform')).toBe('gemini')
+    expect(cards[0].text()).toContain('OpenAI')
+    expect(cards[1].text()).toContain('Gemini')
+  })
+
+  it('renders a channel without traffic as unknown and shows no availability', () => {
+    const wrapper = mount(ChannelStatusCards, {
+      props: {
+        rows: [
+          row({
+            metrics: metrics(0),
+            health: health('unknown', 0),
+            buckets: [],
+          }),
+        ],
+      },
+      attachTo: document.body,
+      global: { stubs: { Icon: true } },
+    })
+
+    expect(wrapper.text()).toContain('无数据')
+    // No buckets: a grey placeholder strip instead of an empty row.
+    expect(wrapper.findAll('.pulse-cell')).toHaveLength(0)
+    expect(wrapper.find('.pulse-track--empty').exists()).toBe(true)
+  })
+
+  it('shows the request-weighted platform availability in the card header', () => {
+    const wrapper = mount(ChannelStatusCards, {
+      props: {
+        rows: [
+          row({
+            group_id: 1,
+            group_name: 'A',
+            metrics: metrics(100, { availability_rate: 1 }),
+          }),
+          row({
+            group_id: 2,
+            group_name: 'B',
+            metrics: metrics(300, { availability_rate: 0.5 }),
+          }),
+        ],
+      },
+      attachTo: document.body,
+      global: { stubs: { Icon: true } },
+    })
+
+    // (1 * 100 + 0.5 * 300) / 400 = 0.625 -> 62.5%
+    const header = wrapper.find('[data-testid="platform-availability-openai"]')
+    expect(header.exists()).toBe(true)
+    expect(header.text()).toContain('62.5%')
+  })
+})
+
+describe('channelStatusCards helpers', () => {
+  it('formats rate multipliers to at most two decimals without trailing zeros', () => {
+    expect(formatRateMultiplier(1)).toBe('×1')
+    expect(formatRateMultiplier(1.5)).toBe('×1.5')
+    expect(formatRateMultiplier(0.7)).toBe('×0.7')
+    expect(formatRateMultiplier(1.25)).toBe('×1.25')
+    expect(formatRateMultiplier(1.234)).toBe('×1.23')
+  })
+
+  it('omits the multiplier badge when the backend did not send one', () => {
+    expect(formatRateMultiplier(undefined)).toBeNull()
+    expect(formatRateMultiplier(null)).toBeNull()
+    expect(formatRateMultiplier(Number.NaN)).toBeNull()
+  })
+
+  it('formats availability and keeps idle channels as no data', () => {
+    expect(formatAvailability(0.9948)).toBe('99.5%')
+    expect(formatAvailability(undefined)).toBeNull()
+    expect(formatAvailability(null)).toBeNull()
+  })
+
+  it('weights platform availability by request count and excludes missing rates', () => {
+    const rows = [
+      row({ metrics: metrics(100, { availability_rate: 1 }) }),
+      row({ metrics: metrics(300, { availability_rate: 0.5 }) }),
+    ]
+    expect(weightedAvailability(rows)).toBeCloseTo(0.625, 6)
+
+    // A channel without availability is excluded, not counted as zero.
+    const withIdle = [...rows, row({ metrics: metrics(999) })]
+    expect(weightedAvailability(withIdle)).toBeCloseTo(0.625, 6)
+
+    // Every channel idle -> no data at all.
+    expect(weightedAvailability([row({ metrics: metrics(0) })])).toBeNull()
+    expect(weightedAvailability([])).toBeNull()
+  })
+
+  it('classifies channel and bucket states from the health band', () => {
+    expect(channelState(row({ health: health('healthy') }))).toBe('healthy')
+    expect(channelState(row({ health: health('warning') }))).toBe('degraded')
+    expect(channelState(row({ health: health('critical') }))).toBe('critical')
+    // No traffic -> unknown, never a misleading health band.
+    expect(channelState(row({ metrics: metrics(0), health: health('healthy') }))).toBe('unknown')
+
+    expect(bucketState(bucket('2026-09-01T10:00:00Z', 10, 'healthy'))).toBe('healthy')
+    expect(bucketState(bucket('2026-09-01T10:00:00Z', 10, 'warning'))).toBe('degraded')
+    expect(bucketState(bucket('2026-09-01T10:00:00Z', 10, 'critical'))).toBe('critical')
+    expect(bucketState(bucket('2026-09-01T10:00:00Z', 0, 'healthy'))).toBe('no_traffic')
+  })
+})

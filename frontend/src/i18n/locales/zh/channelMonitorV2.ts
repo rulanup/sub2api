@@ -30,7 +30,7 @@ export default {
     groupBy: {
       label: '展示维度', platform: '平台', platformGroup: '平台 / 分组', platformModel: '平台 / 模型', platformGroupModel: '平台 / 分组 / 模型'
     },
-    trendView: { label: '趋势视图', pulse: '色块矩阵', line: '折线图' },
+    trendView: { label: '趋势视图', pulse: '色块矩阵', line: '折线图', channels: '渠道状态' },
     healthMode: { label: '健康显示', overall: '综合', success: '错误率', ttft: '首 Token', cache: '缓存率' },
     tabs: { aria: '明细维度', models: '模型', errors: '错误原因', users: '用户排行' },
     metrics: {
@@ -61,6 +61,9 @@ export default {
     bucket: { minutes: '{count} 分钟粒度', hours: '{count} 小时粒度', days: '{count} 天粒度' },
     matrix: {
       title: '可用性趋势', description: '每行是一种渠道组合，每个色块代表一个统计区间；悬停查看明细', wheelZoom: '在色块上滚轮放大（区间变窄、色块变宽）', wheelZoomX: '在色块上滚轮放大（区间变窄、色块变宽）', dimension: '渠道维度', emptyTitle: '当前筛选窗口没有矩阵数据', legendAria: '健康分数图例', bad: '差', good: '好', healthyLegend: '健康 (≥80)', warningLegend: '需关注 (50–79)', criticalLegend: '异常 (<50)', unknownLegend: '无流量或样本不足', noTraffic: '该区间无流量', noTrafficAt: '{time}，无流量', scoreLine: '健康分 {score}', resetZoom: '重置缩放'
+    },
+    cards: {
+      title: '渠道状态', description: '按平台分组的渠道卡片；点击色块查看该时段明细', emptyTitle: '当前筛选窗口没有渠道卡片数据', noData: '无数据', availabilityValue: '可用率 {value}', successRateValue: '成功率 {value}', blindTokenValue: '盲 Token {value}', close: '关闭', stateHealthy: '正常', stateDegraded: '性能下降', stateCritical: '服务异常', stateNoTraffic: '无请求', stateUnknown: '未知', descriptionHealthy: '该时段渠道运行正常，成功率与盲 Token 中位数如下', descriptionDegraded: '盲 Token 等待时间超过了设定值', descriptionCritical: '网关或上游服务暂时不可用', descriptionNoTraffic: '该时段没有请求流量', descriptionUnknown: '样本不足，暂时无法判定健康状态', detailBlindToken: '盲 Token 中位数', detailSuccessRate: '成功率', detailErrorRate: '错误率', detailChannel: '渠道'
     },
     chart: {
       title: '可用性趋势', description: '平滑趋势：错误率 / 首 Token P50 / 缓存率', emptyTitle: '当前筛选窗口没有趋势数据', errorLegend: '错误率（左轴 %）', cacheLegend: '缓存率（左轴 %）', ttftLegend: '首 Token P50（右轴）', errorDataset: '错误率趋势 %', cacheDataset: '缓存率趋势 %', ttftDataset: '首 Token 趋势 P50 (ms)', percentAxis: '比率 %', resetZoom: '重置缩放'
