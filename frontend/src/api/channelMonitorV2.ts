@@ -18,6 +18,9 @@ export type HealthScoreBand =
   | 'score10'
 export type MonitorMatrixGroupBy = 'platform' | 'platform_group' | 'platform_model' | 'platform_group_model'
 
+/** Data completeness of one bucket, independent from health and sample size. */
+export type MonitorDataStatus = 'complete' | 'pending' | 'partial' | 'unavailable'
+
 export interface MonitorFilter {
   range: MonitorRange
   platforms: string[]
@@ -68,6 +71,8 @@ export interface MonitorHealth {
   error_rate_score?: number | null
   ttft_score?: number | null
   cache_score?: number | null
+  /** Traffic exists but fewer requests than minimum_sample; bands stay unknown. */
+  insufficient_samples?: boolean
   minimum_sample: number
   thresholds?: {
     minimum_sample?: number
@@ -102,6 +107,8 @@ export interface MonitorCoverage {
   aggregation_lag_seconds: number
   coverage_complete: boolean
   bucket_seconds: number
+  /** Earliest timestamp still inside the monitor retention window. */
+  retention_start?: string
   /** Present while initial aggregation has not covered the 30d product window. */
   bootstrap?: MonitorBootstrap | null
 }
@@ -157,13 +164,19 @@ export interface MonitorSnapshot {
   coverage: MonitorCoverage
   metrics: MonitorMetric
   health: MonitorHealth
-  trend: Array<{ bucket_start: string; metrics: MonitorMetric; health: MonitorHealth }>
+  trend: Array<{
+    bucket_start: string
+    metrics: MonitorMetric
+    health: MonitorHealth
+    data_status?: MonitorDataStatus
+  }>
 }
 
 export interface MonitorMatrixBucket {
   bucket_start: string
   metrics: MonitorMetric
   health: MonitorHealth
+  data_status?: MonitorDataStatus
 }
 
 export interface MonitorMatrixRow {

@@ -171,3 +171,9 @@ issues/
 .vite/
 # 本地闭源插件开发目录及构建产物不进入 Sub2API 仓库
 /plugins/
+
+# Playwright E2E: local credentials, run manifests, reports and screenshots
+frontend/e2e/.env.e2e
+frontend/e2e/.tmp/
+frontend/test-results/
+frontend/playwright-report/

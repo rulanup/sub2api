@@ -287,7 +287,8 @@ func TestChannelMonitorV2HealthRequiresRequestSamples(t *testing.T) {
 			health := ChannelMonitorV2HealthForWithThresholds(metrics, thresholds)
 			require.Equal(t, ChannelMonitorV2Health{
 				Overall: "unknown", ErrorRate: "unknown", TTFT: "unknown", Cache: "unknown",
-				MinimumSample: 50, Thresholds: NormalizeChannelMonitorV2HealthThresholds(thresholds),
+				InsufficientSamples: requestCount > 0,
+				MinimumSample:       50, Thresholds: NormalizeChannelMonitorV2HealthThresholds(thresholds),
 			}, health)
 		})
 	}
@@ -319,7 +320,8 @@ func TestChannelMonitorV2HealthMinimumSampleBoundaries(t *testing.T) {
 			health := ChannelMonitorV2HealthForWithThresholds(metrics, thresholds)
 			require.Equal(t, ChannelMonitorV2Health{
 				Overall: "unknown", ErrorRate: "unknown", TTFT: "unknown", Cache: "unknown",
-				MinimumSample: test.wantMinimum, Thresholds: NormalizeChannelMonitorV2HealthThresholds(thresholds),
+				InsufficientSamples: test.wantMinimum > 1,
+				MinimumSample:       test.wantMinimum, Thresholds: NormalizeChannelMonitorV2HealthThresholds(thresholds),
 			}, health)
 
 			metrics.RequestCount = test.wantMinimum
@@ -347,6 +349,101 @@ func TestChannelMonitorV2HealthSufficientHighErrorIsCritical(t *testing.T) {
 	require.Equal(t, "critical", health.Overall)
 	require.NotNil(t, health.Score)
 	require.Zero(t, *health.Score)
+}
+
+func TestChannelMonitorV2HealthSmallSampleCredibility(t *testing.T) {
+	thresholds := DefaultChannelMonitorV2HealthThresholds()
+	thresholds.WarningCacheRate = 0.85
+	thresholds.CriticalCacheRate = 0.60
+	p50 := int64(1000)
+	cases := []struct {
+		name             string
+		requests         int64
+		errors           int64
+		errorRate        float64
+		ttftMs           int64
+		wantOverall      string
+		wantInsufficient bool
+	}{
+		{name: "zero requests", requests: 0, errorRate: 0, ttftMs: 0, wantOverall: "unknown", wantInsufficient: false},
+		{name: "one success", requests: 1, errorRate: 0, ttftMs: 1000, wantOverall: "unknown", wantInsufficient: true},
+		{name: "one failure", requests: 1, errors: 1, errorRate: 1, ttftMs: 1000, wantOverall: "unknown", wantInsufficient: true},
+		{name: "two requests one failure", requests: 2, errors: 1, errorRate: 0.5, ttftMs: 1000, wantOverall: "unknown", wantInsufficient: true},
+		{name: "49 requests", requests: 49, errorRate: 0, ttftMs: 1000, wantOverall: "unknown", wantInsufficient: true},
+		{name: "50 requests", requests: 50, errorRate: 0, ttftMs: 1000, wantOverall: "healthy", wantInsufficient: false},
+		{name: "51 requests", requests: 51, errorRate: 0, ttftMs: 1000, wantOverall: "healthy", wantInsufficient: false},
+		{name: "many all success", requests: 1000, errorRate: 0, ttftMs: 1000, wantOverall: "healthy", wantInsufficient: false},
+		{name: "many high error rate", requests: 1000, errors: 500, errorRate: 0.5, ttftMs: 1000, wantOverall: "critical", wantInsufficient: false},
+		{name: "small sample high latency", requests: 5, errorRate: 0, ttftMs: 30000, wantOverall: "unknown", wantInsufficient: true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			ttft := tc.ttftMs
+			metrics := ChannelMonitorV2Metric{
+				RequestCount:         tc.requests,
+				SuccessRequests:      tc.requests - tc.errors,
+				ErrorRequests:        tc.errors,
+				ErrorRate:            tc.errorRate,
+				CacheRate:            0.9,
+				CacheRateDenominator: tc.requests,
+				TTFT:                 ChannelMonitorV2Latency{SampleCount: tc.requests, P50Ms: &ttft},
+			}
+			health := ChannelMonitorV2HealthForWithThresholds(metrics, thresholds)
+			require.Equal(t, tc.wantOverall, health.Overall, tc.name)
+			require.Equal(t, tc.wantInsufficient, health.InsufficientSamples, tc.name)
+			if tc.wantInsufficient {
+				require.Nil(t, health.Score, tc.name)
+			}
+		})
+	}
+
+	t.Run("minimum sample config change", func(t *testing.T) {
+		thresholds.MinimumSample = 10
+		metrics := ChannelMonitorV2Metric{
+			RequestCount: 9, SuccessRequests: 9, CacheRate: 0.9, CacheRateDenominator: 9,
+			TTFT: ChannelMonitorV2Latency{SampleCount: 9, P50Ms: &p50},
+		}
+		health := ChannelMonitorV2HealthForWithThresholds(metrics, thresholds)
+		require.True(t, health.InsufficientSamples)
+		require.Equal(t, "unknown", health.Overall)
+
+		metrics.RequestCount = 10
+		metrics.SuccessRequests = 10
+		metrics.CacheRateDenominator = 10
+		metrics.TTFT.SampleCount = 10
+		health = ChannelMonitorV2HealthForWithThresholds(metrics, thresholds)
+		require.False(t, health.InsufficientSamples)
+		require.NotEqual(t, "unknown", health.Overall)
+	})
+}
+
+func TestChannelMonitorV2BucketDataStatus(t *testing.T) {
+	base := time.Date(2026, 12, 18, 10, 0, 0, 0, time.UTC)
+	coverageStart := base.Add(-time.Hour)
+	dataThrough := base.Add(2 * time.Hour)
+	retentionStart := base.Add(-24 * time.Hour)
+	cases := []struct {
+		name           string
+		start, end     time.Time
+		coverageStart  time.Time
+		dataThrough    time.Time
+		retentionStart time.Time
+		want           string
+	}{
+		{name: "complete", start: base, end: base.Add(time.Minute), coverageStart: coverageStart, dataThrough: dataThrough, retentionStart: retentionStart, want: ChannelMonitorV2DataStatusComplete},
+		{name: "pending current bucket", start: base.Add(2 * time.Hour), end: base.Add(2*time.Hour + time.Minute), coverageStart: coverageStart, dataThrough: dataThrough, retentionStart: retentionStart, want: ChannelMonitorV2DataStatusPending},
+		{name: "pending partially elapsed bucket", start: base.Add(2*time.Hour - 30*time.Second), end: base.Add(2*time.Hour + 30*time.Second), coverageStart: coverageStart, dataThrough: dataThrough, retentionStart: retentionStart, want: ChannelMonitorV2DataStatusPending},
+		{name: "unavailable before coverage", start: base.Add(-2 * time.Hour), end: base.Add(-2*time.Hour + time.Minute), coverageStart: coverageStart, dataThrough: dataThrough, retentionStart: retentionStart, want: ChannelMonitorV2DataStatusUnavailable},
+		{name: "partial at coverage boundary", start: base.Add(-time.Hour - 30*time.Second), end: base.Add(-time.Hour + 30*time.Second), coverageStart: coverageStart, dataThrough: dataThrough, retentionStart: retentionStart, want: ChannelMonitorV2DataStatusPartial},
+		{name: "unavailable before retention", start: base.Add(-25 * time.Hour), end: base.Add(-25*time.Hour + time.Minute), coverageStart: base.Add(-48 * time.Hour), dataThrough: dataThrough, retentionStart: retentionStart, want: ChannelMonitorV2DataStatusUnavailable},
+		{name: "partial at retention boundary", start: base.Add(-24*time.Hour - 30*time.Second), end: base.Add(-24*time.Hour + 30*time.Second), coverageStart: base.Add(-48 * time.Hour), dataThrough: dataThrough, retentionStart: retentionStart, want: ChannelMonitorV2DataStatusPartial},
+		{name: "no watermark is pending", start: base, end: base.Add(time.Minute), coverageStart: coverageStart, dataThrough: time.Time{}, retentionStart: retentionStart, want: ChannelMonitorV2DataStatusPending},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			require.Equal(t, tc.want, ChannelMonitorV2BucketDataStatus(tc.start, tc.end, tc.coverageStart, tc.dataThrough, tc.retentionStart))
+		})
+	}
 }
 
 func TestChannelMonitorV2HealthLeavesMissingTTFTUnknown(t *testing.T) {

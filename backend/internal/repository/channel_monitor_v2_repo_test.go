@@ -369,7 +369,10 @@ func TestChannelMonitorV2RatesUseCoveredWindow(t *testing.T) {
 	require.Equal(t, 12*60.0, channelMonitorV2CoveredMinutes(filter, coverage))
 	effective := channelMonitorV2CommonCoverageFilter(filter, coverage)
 	require.Equal(t, coverage.CoverageStart, effective.Start)
-	require.Equal(t, coverage.DataThrough, effective.End)
+	// End stays at the requested bound: the source plan splits at DataThrough
+	// (completed rollup history + 1m tail) and the API marks later buckets
+	// pending instead of clamping the tail away.
+	require.Equal(t, filter.End, effective.End)
 }
 
 func TestChannelMonitorV2HistoryCoverageCompleteIgnoresTrailingLag(t *testing.T) {
@@ -536,6 +539,133 @@ func TestChannelMonitorV2SourceTierSelection(t *testing.T) {
 		require.Equal(t, tc.source, channelMonitorV2SourceBucketSeconds(tc.filter, channelMonitorV2FamilyMetrics), tc.name)
 		require.Equal(t, tc.table, channelMonitorV2MetricsTable(tc.filter), tc.name)
 	}
+}
+
+func TestChannelMonitorV2SourceBranchesSplitCompletedRollupAndTail(t *testing.T) {
+	now := time.Date(2026, 12, 18, 14, 40, 0, 0, time.UTC)
+	dataThrough := now.Add(-2 * time.Minute)
+	cases := []struct {
+		name   string
+		filter service.ChannelMonitorV2Filter
+		tables []string
+		bucket []int
+		exact  []bool
+	}{
+		{
+			name:   "90m uses one 1m branch",
+			filter: service.ChannelMonitorV2Filter{Start: now.Add(-90 * time.Minute), End: now, Bucket: time.Minute},
+			tables: []string{"channel_monitor_v2_metrics_1m"},
+			bucket: []int{0},
+			exact:  []bool{true},
+		},
+		{
+			name: "24h merges 5m rollup and 1m tail",
+			filter: service.ChannelMonitorV2Filter{
+				Start: time.Date(2026, 12, 17, 14, 45, 0, 0, time.UTC), End: time.Date(2026, 12, 18, 14, 45, 0, 0, time.UTC), Bucket: 15 * time.Minute,
+			},
+			tables: []string{"channel_monitor_v2_metrics_rollup", "channel_monitor_v2_metrics_1m"},
+			bucket: []int{300, 0},
+			exact:  []bool{false, false},
+		},
+		{
+			name: "7d merges 1h rollup and 1m tail",
+			filter: service.ChannelMonitorV2Filter{
+				Start: time.Date(2026, 12, 11, 16, 0, 0, 0, time.UTC), End: time.Date(2026, 12, 18, 16, 0, 0, 0, time.UTC), Bucket: 2 * time.Hour,
+			},
+			tables: []string{"channel_monitor_v2_metrics_rollup", "channel_monitor_v2_metrics_1m"},
+			bucket: []int{3600, 0},
+			exact:  []bool{false, false},
+		},
+		{
+			name: "30d merges 1h rollup and 1m tail",
+			filter: service.ChannelMonitorV2Filter{
+				Start: time.Date(2026, 11, 18, 16, 0, 0, 0, time.UTC), End: time.Date(2026, 12, 18, 16, 0, 0, 0, time.UTC), Bucket: 8 * time.Hour,
+			},
+			tables: []string{"channel_monitor_v2_metrics_rollup", "channel_monitor_v2_metrics_1m"},
+			bucket: []int{3600, 0},
+			exact:  []bool{false, false},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			branches := channelMonitorV2SourceBranches(tc.filter, channelMonitorV2FamilyMetrics, dataThrough)
+			require.Len(t, branches, len(tc.tables))
+			for i, branch := range branches {
+				require.Equal(t, tc.tables[i], branch.table)
+				require.Equal(t, tc.bucket[i], branch.bucketSeconds)
+				require.Equal(t, tc.exact[i], branch.exact)
+			}
+			require.Equal(t, tc.filter.Start, branches[0].start)
+			require.Equal(t, tc.filter.End, branches[len(branches)-1].end)
+			for i := 1; i < len(branches); i++ {
+				require.Equal(t, branches[i-1].end, branches[i].start, "branches must be disjoint and contiguous")
+				require.True(t, branches[i-1].start.Before(branches[i-1].end))
+			}
+		})
+	}
+}
+
+func TestChannelMonitorV2SourceBranchesBoundaries(t *testing.T) {
+	filter := service.ChannelMonitorV2Filter{
+		Start:  time.Date(2026, 12, 17, 14, 45, 0, 0, time.UTC),
+		End:    time.Date(2026, 12, 18, 14, 45, 0, 0, time.UTC),
+		Bucket: 15 * time.Minute,
+	}
+	// Watermark before the window: the whole window falls back to 1m.
+	branches := channelMonitorV2SourceBranches(filter, channelMonitorV2FamilyMetrics, filter.Start.Add(-time.Hour))
+	require.Len(t, branches, 1)
+	require.Equal(t, 0, branches[0].bucketSeconds)
+	require.Equal(t, filter.Start, branches[0].start)
+	require.Equal(t, filter.End, branches[0].end)
+
+	// Watermark after the window: the whole window is completed rollup.
+	branches = channelMonitorV2SourceBranches(filter, channelMonitorV2FamilyMetrics, filter.End.Add(time.Hour))
+	require.Len(t, branches, 1)
+	require.Equal(t, 300, branches[0].bucketSeconds)
+	require.Equal(t, filter.End, branches[0].end)
+
+	// Exact 5m target: rollup branch is exact, the 1m tail is date-binned.
+	filter5m := filter
+	filter5m.Bucket = 5 * time.Minute
+	branches = channelMonitorV2SourceBranches(filter5m, channelMonitorV2FamilyMetrics, filter5m.End.Add(-2*time.Minute))
+	require.Len(t, branches, 2)
+	require.True(t, branches[0].exact)
+	require.False(t, branches[1].exact)
+}
+
+func TestChannelMonitorV2BranchWherePlaceholderOrder(t *testing.T) {
+	now := time.Date(2026, 12, 18, 14, 40, 0, 0, time.UTC)
+	filter := service.ChannelMonitorV2Filter{
+		Start: now.Add(-24 * time.Hour), End: now, Bucket: 15 * time.Minute,
+	}
+	cfg := service.ChannelMonitorV2Config{
+		Platforms: []service.ChannelMonitorV2PlatformConfig{{Platform: "openai", Enabled: true}},
+	}
+	branches := channelMonitorV2SourceBranches(filter, channelMonitorV2FamilyMetrics, now.Add(-2*time.Minute))
+	require.Len(t, branches, 2)
+
+	where, args, bucketExpr := channelMonitorV2BranchWhere(filter, cfg, "m", branches[0], true)
+	require.Contains(t, where, "m.bucket_start >= $2")
+	require.Contains(t, where, "m.bucket_start < $3")
+	require.Contains(t, where, "m.bucket_seconds = $")
+	require.Contains(t, bucketExpr, "date_bin($1::interval")
+	require.Equal(t, "900 seconds", args[0])
+	require.Equal(t, 300, args[len(args)-1])
+
+	where, args, bucketExpr = channelMonitorV2BranchWhere(filter, cfg, "m", branches[1], true)
+	require.Contains(t, where, "m.bucket_start >= $2")
+	require.NotContains(t, where, "m.bucket_seconds")
+	require.Contains(t, bucketExpr, "date_bin($1::interval")
+	require.Equal(t, "900 seconds", args[0])
+	require.NotEqual(t, 300, args[len(args)-1])
+
+	exactFilter := filter
+	exactFilter.Bucket = 5 * time.Minute
+	exactBranches := channelMonitorV2SourceBranches(exactFilter, channelMonitorV2FamilyMetrics, now.Add(-2*time.Minute))
+	require.Len(t, exactBranches, 2)
+	_, exactArgs, exactBucketExpr := channelMonitorV2BranchWhere(exactFilter, cfg, "m", exactBranches[0], true)
+	require.Equal(t, "m.bucket_start", exactBucketExpr)
+	require.Equal(t, filter.Start, exactArgs[0])
 }
 
 func TestChannelMonitorV2WhereWithRollupFiltersSourceTier(t *testing.T) {

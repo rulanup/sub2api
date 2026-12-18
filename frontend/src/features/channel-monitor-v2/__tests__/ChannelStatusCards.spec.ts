@@ -13,6 +13,15 @@ const i18nT = (key: string, params?: Record<string, unknown>) => {
     'channelMonitorV2.cards.stateCritical': '服务异常',
     'channelMonitorV2.cards.stateNoTraffic': '无请求',
     'channelMonitorV2.cards.stateUnknown': '未知',
+    'channelMonitorV2.cards.stateInsufficient': '样本不足',
+    'channelMonitorV2.cards.statePending': '等待聚合',
+    'channelMonitorV2.cards.statePartial': '部分覆盖',
+    'channelMonitorV2.cards.stateUnavailable': '数据不可用',
+    'channelMonitorV2.cards.insufficientSamplesHint': '当前时间段请求样本不足，状态仅供参考。',
+    'channelMonitorV2.cards.sampleSizeValue': '样本 {count} / 最低 {minimum}',
+    'channelMonitorV2.cards.dataPendingHint': '该时段数据等待聚合',
+    'channelMonitorV2.cards.dataPartialHint': '该时段历史数据仅部分覆盖',
+    'channelMonitorV2.cards.dataUnavailableHint': '该时段历史数据不可用（回填未覆盖或已超出保留期）',
     'channelMonitorV2.cards.descriptionHealthy': '该时段渠道运行正常',
     'channelMonitorV2.cards.descriptionDegraded': '盲 Token 等待时间超过了设定值',
     'channelMonitorV2.cards.descriptionCritical': '网关或上游服务暂时不可用',
@@ -56,7 +65,10 @@ import { mount } from '@vue/test-utils'
 import { afterEach, describe, expect, it } from 'vitest'
 import ChannelStatusCards from '../ChannelStatusCards.vue'
 import {
+  bucketDataStatus,
+  bucketSampleStatus,
   bucketState,
+  bucketTrend,
   channelState,
   formatAvailability,
   formatRateMultiplier,
@@ -408,22 +420,28 @@ describe('channelStatusCards helpers', () => {
     })
     expect(metricHasTraffic(redacted)).toBe(true)
     expect(successRateText(redacted)).toBe('100.0%')
-    expect(
-      bucketState({ bucket_start: '2026-09-01T10:00:00Z', metrics: redacted, health: health('unknown', 0) }),
-    ).toBe('healthy')
-    expect(channelState(row({ metrics: redacted, health: health('unknown', 0) }))).toBe('healthy')
+    const redactedBucket = {
+      bucket_start: '2026-09-01T10:00:00Z',
+      metrics: redacted,
+      health: health('unknown', 0),
+    }
+    expect(bucketState(redactedBucket)).toBe('insufficient')
+    expect(bucketTrend(redactedBucket)).toBe('healthy')
+    expect(channelState(row({ metrics: redacted, health: health('unknown', 0) }))).toBe('insufficient')
   })
 
-  it('falls back to error-rate thresholds for sparse traffic buckets', () => {
-    const sparse = (errorRate: number) =>
-      bucketState({
-        bucket_start: '2026-09-01T10:00:00Z',
-        metrics: metrics(0, { has_traffic: true, request_count: 0, error_rate: errorRate }),
-        health: health('unknown', 0),
-      })
-    expect(sparse(0)).toBe('healthy')
-    expect(sparse(0.1)).toBe('degraded')
-    expect(sparse(0.3)).toBe('critical')
+  it('keeps the trend band for sparse traffic buckets while marking them insufficient', () => {
+    const sparse = (errorRate: number) => ({
+      bucket_start: '2026-09-01T10:00:00Z',
+      metrics: metrics(0, { has_traffic: true, request_count: 0, error_rate: errorRate }),
+      health: health('unknown', 0),
+    })
+    expect(bucketState(sparse(0))).toBe('insufficient')
+    expect(bucketTrend(sparse(0))).toBe('healthy')
+    expect(bucketState(sparse(0.1))).toBe('insufficient')
+    expect(bucketTrend(sparse(0.1))).toBe('degraded')
+    expect(bucketState(sparse(0.3))).toBe('insufficient')
+    expect(bucketTrend(sparse(0.3))).toBe('critical')
   })
 
   it('pads every supported window to the fixed bar count', () => {
@@ -450,5 +468,234 @@ describe('channelStatusCards helpers', () => {
       expect(wrapper.findAll('.pulse-cell')).toHaveLength(expected)
       wrapper.unmount()
     }
+  })
+})
+
+describe('channelStatusCards small-sample and data completeness', () => {
+  const insufficientHealth = (overall = 'unknown'): MonitorHealth => ({
+    ...health(overall, 0),
+    insufficient_samples: true,
+  })
+
+  const coverage = (overrides: Record<string, unknown> = {}) =>
+    ({
+      requested_start: '2026-12-18T10:00:00Z',
+      requested_end: '2026-12-18T11:00:00Z',
+      coverage_start: '2026-12-18T09:00:00Z',
+      data_through: '2026-12-18T11:00:00Z',
+      computed_at: '2026-12-18T11:00:00Z',
+      aggregation_lag_seconds: 0,
+      coverage_complete: true,
+      bucket_seconds: 60,
+      ...overrides,
+    }) as never
+
+  const bucketWith = (
+    start: string,
+    requestCount: number,
+    overall: string,
+    healthOverrides: Partial<MonitorHealth> = {},
+    metricOverrides: Record<string, unknown> = {},
+  ) => ({
+    bucket_start: start,
+    metrics: metrics(requestCount, metricOverrides),
+    health: { ...health(overall, overall === 'critical' ? 10 : 90), ...healthOverrides },
+  })
+
+  it('keeps small samples distinct from formal health', () => {
+    const cases: Array<[string, number, number, string]> = [
+      ['one success', 1, 0, 'healthy'],
+      ['one failure', 1, 1, 'critical'],
+      ['two requests one failure', 2, 1, 'critical'],
+      ['49 requests', 49, 0, 'healthy'],
+    ]
+    for (const [name, requests, errors, trend] of cases) {
+      const b = bucketWith(
+        '2026-12-18T10:00:00Z',
+        requests,
+        'unknown',
+        { insufficient_samples: true },
+        { success_requests: requests - errors, error_requests: errors, error_rate: errors / requests },
+      )
+      expect(bucketSampleStatus(b)).toBe('insufficient')
+      expect(bucketState(b)).toBe('insufficient')
+      expect(bucketTrend(b)).toBe(trend)
+    }
+
+    const sufficient = bucketWith('2026-12-18T10:00:00Z', 50, 'healthy', { insufficient_samples: false })
+    expect(bucketSampleStatus(sufficient)).toBe('sufficient')
+    expect(bucketState(sufficient)).toBe('healthy')
+    expect(bucketTrend(sufficient)).toBe('healthy')
+
+    const critical = bucketWith('2026-12-18T10:00:00Z', 51, 'critical', { insufficient_samples: false })
+    expect(bucketState(critical)).toBe('critical')
+
+    const highLatency = bucketWith(
+      '2026-12-18T10:00:00Z',
+      5,
+      'unknown',
+      { insufficient_samples: true },
+      { error_rate: 0, ttft: { sample_count: 5, p50_ms: 30000, p90_ms: null, p95_ms: null, avg_ms: 30000 } },
+    )
+    expect(bucketState(highLatency)).toBe('insufficient')
+    expect(bucketTrend(highLatency)).toBe('critical')
+  })
+
+  it('honours a changed minimum_sample from the backend', () => {
+    const b = bucketWith('2026-12-18T10:00:00Z', 49, 'healthy', {
+      minimum_sample: 10,
+      insufficient_samples: false,
+    })
+    expect(bucketSampleStatus(b)).toBe('sufficient')
+    expect(bucketState(b)).toBe('healthy')
+  })
+
+  it('separates data completeness from health', () => {
+    const start = '2026-12-18T10:00:00Z'
+    expect(bucketDataStatus(start, coverage(), 60)).toBe('complete')
+    expect(bucketDataStatus(start, coverage({ data_through: '2026-12-18T10:00:30Z' }), 60)).toBe('pending')
+    expect(bucketDataStatus(start, coverage({ coverage_start: '2026-12-18T10:10:00Z' }), 60)).toBe('unavailable')
+    expect(bucketDataStatus(start, coverage({ coverage_start: '2026-12-18T10:00:30Z' }), 60)).toBe('partial')
+    expect(
+      bucketDataStatus(start, coverage({ retention_start: '2026-12-18T10:10:00Z' }), 60),
+    ).toBe('unavailable')
+    expect(
+      bucketDataStatus(start, coverage({ retention_start: '2026-12-18T10:00:30Z' }), 60),
+    ).toBe('partial')
+
+    const pendingIdle = bucketWith(start, 0, 'unknown')
+    expect(bucketState(pendingIdle, coverage({ data_through: '2026-12-18T10:00:30Z' }), 60)).toBe('pending')
+    const unavailableIdle = bucketWith(start, 0, 'unknown')
+    expect(bucketState(unavailableIdle, coverage({ coverage_start: '2026-12-18T10:10:00Z' }), 60)).toBe(
+      'unavailable',
+    )
+    const pendingTraffic = bucketWith(start, 10, 'healthy', { insufficient_samples: false })
+    expect(bucketState(pendingTraffic, coverage({ data_through: '2026-12-18T10:00:30Z' }), 60)).toBe(
+      'healthy',
+    )
+    expect(
+      bucketDataStatus(start, coverage({ data_through: '2026-12-18T10:00:30Z' }), 60),
+    ).toBe('pending')
+  })
+
+  it('renders low-confidence cells and the insufficient tooltip without leaking sample counts', async () => {
+    const userMetrics = metrics(0, {
+      has_traffic: true,
+      request_count: 0,
+      success_requests: 0,
+      error_requests: 0,
+      error_rate: 1,
+      rpm: 0,
+      tpm: 0,
+    })
+    const wrapper = mount(ChannelStatusCards, {
+      props: {
+        rows: [
+          row({
+            buckets: [
+              {
+                bucket_start: '2026-12-18T10:00:00Z',
+                metrics: userMetrics,
+                health: insufficientHealth('unknown'),
+              },
+            ],
+          }),
+        ],
+        coverage: coverage(),
+        bucketSeconds: 60,
+      },
+      attachTo: document.body,
+      global: { stubs: { Icon: true } },
+    })
+
+    const cell = wrapper.findAll('.pulse-cell')[0]
+    expect(cell.classes()).toContain('pulse-cell--insufficient')
+    expect(cell.classes()).toContain('pulse-cell--trend-critical')
+    await cell.trigger('mouseenter')
+    const tooltip = wrapper.find('[data-testid="bucket-tooltip"]')
+    expect(tooltip.exists()).toBe(true)
+    expect(tooltip.text()).toContain('样本不足')
+    expect(tooltip.text()).toContain('当前时间段请求样本不足，状态仅供参考。')
+    expect(tooltip.text()).not.toContain('最低 50')
+    expect(tooltip.text()).toContain('请求数')
+    expect(tooltip.text()).toContain('—')
+    await wrapper.findAll('.pulse-cell')[0].trigger('mouseleave')
+    expect(wrapper.find('[data-testid="bucket-tooltip"]').exists()).toBe(false)
+  })
+
+  it('shows the actual sample size and minimum only in the admin view', async () => {
+    const adminMetrics = metrics(1, {
+      has_traffic: true,
+      request_count: 1,
+      success_requests: 0,
+      error_requests: 1,
+      error_rate: 1,
+    })
+    const wrapper = mount(ChannelStatusCards, {
+      props: {
+        rows: [
+          row({
+            buckets: [
+              {
+                bucket_start: '2026-12-18T10:00:00Z',
+                metrics: adminMetrics,
+                health: insufficientHealth('unknown'),
+              },
+            ],
+          }),
+        ],
+        coverage: coverage(),
+        bucketSeconds: 60,
+        showSampleCount: true,
+      },
+      attachTo: document.body,
+      global: { stubs: { Icon: true } },
+    })
+
+    await wrapper.findAll('.pulse-cell')[0].trigger('mouseenter')
+    const tooltip = wrapper.find('[data-testid="bucket-tooltip"]')
+    expect(tooltip.text()).toContain('样本 1 / 最低 50')
+    expect(tooltip.text()).toContain('请求数')
+    expect(tooltip.text()).toContain('1')
+  })
+
+  it('renders pending and unavailable data states without pretending they are no-traffic', async () => {
+    const wrapper = mount(ChannelStatusCards, {
+      props: {
+        rows: [
+          row({
+            buckets: [
+              bucketWith('2026-12-18T10:00:00Z', 0, 'unknown'),
+              bucketWith('2026-12-18T10:01:00Z', 10, 'healthy', { insufficient_samples: false }),
+            ],
+          }),
+        ],
+        coverage: coverage({ data_through: '2026-12-18T10:00:30Z' }),
+        bucketSeconds: 60,
+      },
+      attachTo: document.body,
+      global: { stubs: { Icon: true } },
+    })
+
+    const cells = wrapper.findAll('.pulse-cell')
+    expect(cells[0].classes()).toContain('pulse-cell--pending')
+    expect(cells[1].classes()).toContain('pulse-cell--data-pending')
+    await cells[0].trigger('mouseenter')
+    expect(wrapper.find('[data-testid="bucket-tooltip"]').text()).toContain('该时段数据等待聚合')
+    await cells[0].trigger('mouseleave')
+    await cells[1].trigger('mouseenter')
+    expect(wrapper.find('[data-testid="bucket-tooltip"]').text()).toContain('该时段数据等待聚合')
+  })
+
+  it('shows the new states in the legend', () => {
+    const wrapper = mount(ChannelStatusCards, {
+      props: { rows: [row()], bucketSeconds: 60 },
+      attachTo: document.body,
+      global: { stubs: { Icon: true } },
+    })
+    expect(wrapper.text()).toContain('样本不足')
+    expect(wrapper.text()).toContain('等待聚合')
+    expect(wrapper.text()).toContain('部分覆盖')
+    expect(wrapper.text()).toContain('数据不可用')
   })
 })

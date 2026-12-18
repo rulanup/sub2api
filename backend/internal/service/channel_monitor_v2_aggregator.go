@@ -21,6 +21,11 @@ const (
 	// re-aggregating large history every tick.
 	channelMonitorV2RecentOverlap = 10 * time.Minute
 
+	// Max data-forward catch-up per tick after a pause. The watermark stays
+	// behind until the gap closes, so the UI marks those buckets pending
+	// instead of treating missing rows as real no-traffic.
+	channelMonitorV2MaxCatchUp = 24 * time.Hour
+
 	// Gentle backfill: small adaptive chunks, never default 24h hammering.
 	// Initial historical chunk after the 2h seed.
 	channelMonitorV2BackfillChunkInit = time.Hour
@@ -54,7 +59,10 @@ type ChannelMonitorV2Aggregator struct {
 	mu        sync.Mutex
 	// backfillAt is the earliest minute already recomputed (mirrors DB cursor).
 	// Zero means "not yet loaded from durable watermark this process".
-	backfillAt       time.Time
+	backfillAt time.Time
+	// dataThrough is the latest minute fully recomputed (mirrors DB watermark).
+	// The forward catch-up starts here so a paused worker cannot skip a gap.
+	dataThrough      time.Time
 	backfillChunk    time.Duration
 	backfillFailures int
 	// nextWaitFloor is applied after runOnce when failures require backoff.
@@ -251,12 +259,26 @@ func (s *ChannelMonitorV2Aggregator) runOnce() {
 			return
 		}
 		s.recordBackfillSuccess(start, time.Since(started), now)
+		s.recordDataThrough(now)
 		return
 	}
 
-	// Always refresh the trailing overlap so late usage/error writes land in 1m facts.
-	if err := s.repo.RecomputeRange(ctx, now.Add(-channelMonitorV2RecentOverlap), now); err != nil {
-		logger.LegacyPrintf("service.channel_monitor_v2", "[ChannelMonitorV2] overlap aggregation failed: %v", err)
+	// Refresh the trailing overlap. If the worker was paused, extend the range
+	// back to the durable data_through so the gap is recomputed instead of
+	// being silently declared current. A large gap is closed over several ticks.
+	s.mu.Lock()
+	dataThrough := s.dataThrough
+	s.mu.Unlock()
+	overlapStart, overlapEnd, catchUpIncomplete := channelMonitorV2OverlapRange(now, dataThrough)
+	if overlapEnd.After(overlapStart) {
+		if err := s.repo.RecomputeRange(ctx, overlapStart, overlapEnd); err != nil {
+			logger.LegacyPrintf("service.channel_monitor_v2", "[ChannelMonitorV2] overlap aggregation failed: %v", err)
+			return
+		}
+		s.recordDataThrough(overlapEnd)
+	}
+	if catchUpIncomplete {
+		// Close the current-data gap before spending the tick on history.
 		return
 	}
 
@@ -412,8 +434,43 @@ func (s *ChannelMonitorV2Aggregator) ensureCursor(ctx context.Context, now time.
 				}
 				s.backfillAt = inferred
 			}
+			if !wm.DataThrough.IsZero() {
+				s.dataThrough = wm.DataThrough.UTC().Truncate(time.Minute)
+			}
 		}
 	}
 	s.cursorLoaded = true
 	return nil
+}
+
+// channelMonitorV2OverlapRange returns the forward range to recompute on one
+// tick. The normal case is the trailing overlap; after a pause it starts at
+// the durable data_through and is capped so one tick cannot stall forever.
+func channelMonitorV2OverlapRange(now, dataThrough time.Time) (start, end time.Time, catchUpIncomplete bool) {
+	now = now.UTC().Truncate(time.Minute)
+	start = now.Add(-channelMonitorV2RecentOverlap)
+	if !dataThrough.IsZero() && dataThrough.Before(start) {
+		start = dataThrough.UTC().Truncate(time.Minute)
+	}
+	if start.After(now) {
+		start = now
+	}
+	end = now
+	if start.Add(channelMonitorV2MaxCatchUp).Before(now) {
+		end = start.Add(channelMonitorV2MaxCatchUp)
+		catchUpIncomplete = true
+	}
+	return start, end, catchUpIncomplete
+}
+
+// recordDataThrough advances the in-memory forward watermark after a
+// successful recompute. It never moves backwards.
+func (s *ChannelMonitorV2Aggregator) recordDataThrough(through time.Time) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	through = through.UTC().Truncate(time.Minute)
+	if through.After(s.dataThrough) {
+		s.dataThrough = through
+	}
+	s.hasAggregated = true
 }

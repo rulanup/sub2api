@@ -140,6 +140,11 @@ type ChannelMonitorV2Health struct {
 	ErrorRate string `json:"error_rate"`
 	TTFT      string `json:"ttft"`
 	Cache     string `json:"cache"`
+	// InsufficientSamples is true when the bucket has traffic but fewer
+	// requests than MinimumSample. Bands stay "unknown"; the UI must treat the
+	// trend as low-confidence instead of a formal health verdict. It is a
+	// privacy-safe boolean and survives metric redaction.
+	InsufficientSamples bool `json:"insufficient_samples"`
 	// Score is 0–100 when samples are sufficient; omitted/null when unknown.
 	// Overall blends error-rate, TTFT p50, and cache rate (weights in Thresholds).
 	Score          *float64                         `json:"score,omitempty"`
@@ -187,6 +192,9 @@ type ChannelMonitorV2Coverage struct {
 	// false once history is covered.
 	CoverageComplete bool `json:"coverage_complete"`
 	BucketSeconds    int  `json:"bucket_seconds"`
+	// RetentionStart is the earliest timestamp still covered by the longest
+	// monitor retention tier. Buckets before it are unavailable, not idle.
+	RetentionStart time.Time `json:"retention_start"`
 	// Bootstrap is set while the first-upgrade historical backfill toward the
 	// product windows (90m / 24h / 7d / 30d) is still running. Omitted or
 	// inactive once the 30d UI range is fully covered; longer retention (90d)
@@ -219,10 +227,45 @@ type ChannelMonitorV2AggregationWatermark struct {
 	HasData bool
 }
 
+// Data completeness of a bucket, independent from health and sample size.
+const (
+	ChannelMonitorV2DataStatusComplete    = "complete"
+	ChannelMonitorV2DataStatusPending     = "pending"
+	ChannelMonitorV2DataStatusPartial     = "partial"
+	ChannelMonitorV2DataStatusUnavailable = "unavailable"
+)
+
+// ChannelMonitorV2BucketDataStatus classifies a half-open [bucketStart,
+// bucketEnd) bucket. Unavailable wins over pending, pending over partial:
+// an empty current bucket must read as "waiting for aggregation", never as a
+// real no-traffic bucket; a bucket that straddles the history start is only
+// partially covered once it is old enough to be complete.
+func ChannelMonitorV2BucketDataStatus(bucketStart, bucketEnd, coverageStart, dataThrough, retentionStart time.Time) string {
+	if bucketEnd.IsZero() || !bucketEnd.After(bucketStart) {
+		return ChannelMonitorV2DataStatusComplete
+	}
+	availableStart := coverageStart
+	if !retentionStart.IsZero() && retentionStart.After(availableStart) {
+		availableStart = retentionStart
+	}
+	if !availableStart.IsZero() && !bucketEnd.After(availableStart) {
+		return ChannelMonitorV2DataStatusUnavailable
+	}
+	if dataThrough.IsZero() || !bucketStart.Before(dataThrough) || bucketEnd.After(dataThrough) {
+		return ChannelMonitorV2DataStatusPending
+	}
+	if !availableStart.IsZero() && bucketStart.Before(availableStart) {
+		return ChannelMonitorV2DataStatusPartial
+	}
+	return ChannelMonitorV2DataStatusComplete
+}
+
 type ChannelMonitorV2TrendPoint struct {
 	BucketStart time.Time              `json:"bucket_start"`
 	Metrics     ChannelMonitorV2Metric `json:"metrics"`
 	Health      ChannelMonitorV2Health `json:"health"`
+	// DataStatus is independent from Health and sample credibility.
+	DataStatus string `json:"data_status,omitempty"`
 }
 
 type ChannelMonitorV2Snapshot struct {
@@ -988,6 +1031,7 @@ func ChannelMonitorV2HealthForWithThresholds(metrics ChannelMonitorV2Metric, thr
 		MinimumSample: thresholds.MinimumSample, Thresholds: thresholds,
 	}
 	if metrics.RequestCount < result.MinimumSample {
+		result.InsufficientSamples = metrics.RequestCount > 0
 		return result
 	}
 

@@ -80,6 +80,7 @@
       :health-mode="healthMode"
       :group-by="groupBy"
       :bucket-seconds="matrix.coverage.bucket_seconds"
+      show-sample-count
     />
 
     <div

@@ -7,6 +7,8 @@
  */
 
 import type {
+  MonitorCoverage,
+  MonitorDataStatus,
   MonitorMatrixBucket,
   MonitorMatrixRow,
   MonitorMetric,
@@ -28,7 +30,21 @@ import {
  * - no_traffic: the bucket had no request at all
  * - unknown: not enough samples to judge
  */
-export type ChannelStatusState = 'healthy' | 'degraded' | 'critical' | 'no_traffic' | 'unknown'
+export type ChannelStatusState =
+  | 'healthy'
+  | 'degraded'
+  | 'critical'
+  | 'no_traffic'
+  | 'insufficient'
+  | 'pending'
+  | 'partial'
+  | 'unavailable'
+  | 'unknown'
+
+/** Formal health band, or null when the bucket has no traffic. */
+export type ChannelTrendState = 'healthy' | 'degraded' | 'critical' | null
+
+export type ChannelSampleStatus = 'no_traffic' | 'insufficient' | 'sufficient'
 
 /** A channel (group) inside a platform card. */
 export interface ChannelStatusChannel {
@@ -123,10 +139,17 @@ export function blindTokenText(metrics: MonitorMetric): string {
  * buckets still carry a real traffic signal, so fall back to the configured
  * error-rate / TTFT thresholds instead of painting them as idle.
  */
+type HealthBand = 'healthy' | 'degraded' | 'critical'
+
+/**
+ * Trend band for a traffic-bearing bucket. Formal health wins when the backend
+ * scored it; otherwise fall back to error-rate / TTFT thresholds. This is the
+ * color of the low-confidence trend, not a formal health verdict.
+ */
 function classifyTrafficHealth(
   health: MonitorMatrixBucket['health'] | MonitorMatrixRow['health'] | undefined,
   metrics: MonitorMetric,
-): ChannelStatusState {
+): HealthBand {
   switch (health?.overall) {
     case 'critical':
       return 'critical'
@@ -150,20 +173,94 @@ function classifyTrafficHealth(
   return 'healthy'
 }
 
+/** Sample credibility of a bucket, independent from its health band. */
+export function bucketSampleStatus(bucket: MonitorMatrixBucket): ChannelSampleStatus {
+  if (!bucket?.metrics || !metricHasTraffic(bucket.metrics)) return 'no_traffic'
+  if (bucket.health?.insufficient_samples === true) return 'insufficient'
+  // Older payloads: has traffic but no scored health means the sample is too small.
+  if (bucket.health?.overall === 'unknown') return 'insufficient'
+  return 'sufficient'
+}
+
+/** Trend color for a bucket; null for idle buckets. */
+export function bucketTrend(bucket: MonitorMatrixBucket): ChannelTrendState {
+  if (!bucket?.metrics || !metricHasTraffic(bucket.metrics)) return null
+  return classifyTrafficHealth(bucket.health, bucket.metrics)
+}
+
+function parseTimestamp(value?: string | null): number {
+  if (!value) return Number.NaN
+  const parsed = new Date(value).getTime()
+  return Number.isFinite(parsed) ? parsed : Number.NaN
+}
+
 /**
- * State of one time bucket.
+ * Data completeness of one bucket, independent from health and sample size.
  *
- * A bucket without traffic is "no traffic" even when the backend still
- * reports a coarse health band.
+ * Order: unavailable (entire bucket before history/retention) > pending
+ * (bucket ends after the aggregation watermark) > partial (bucket straddles
+ * the history start) > complete.
  */
-export function bucketState(bucket: MonitorMatrixBucket): ChannelStatusState {
-  if (!bucket || !bucket.metrics || !metricHasTraffic(bucket.metrics)) return 'no_traffic'
+export function bucketDataStatus(
+  bucketStart: string,
+  coverage?: MonitorCoverage | null,
+  bucketSeconds?: number,
+  backendStatus?: MonitorDataStatus | null,
+): MonitorDataStatus {
+  if (backendStatus) return backendStatus
+  if (!coverage || !bucketSeconds || bucketSeconds <= 0) return 'complete'
+  const start = parseTimestamp(bucketStart)
+  if (!Number.isFinite(start)) return 'complete'
+  const end = start + bucketSeconds * 1000
+  const dataThrough = parseTimestamp(coverage.data_through)
+  const coverageStart = parseTimestamp(coverage.coverage_start)
+  const retentionStart = parseTimestamp(coverage.retention_start)
+  const availableStart = Math.max(
+    Number.isFinite(coverageStart) ? coverageStart : -Infinity,
+    Number.isFinite(retentionStart) ? retentionStart : -Infinity,
+  )
+  if (availableStart > -Infinity && end <= availableStart) return 'unavailable'
+  if (!Number.isFinite(dataThrough)) return 'unavailable'
+  if (start >= dataThrough || end > dataThrough) return 'pending'
+  if (availableStart > -Infinity && start < availableStart) return 'partial'
+  return 'complete'
+}
+
+/**
+ * Primary visual state of one time bucket.
+ *
+ * Data completeness is kept as a separate dimension (see bucketDataStatus);
+ * this state only folds in pending/unavailable when the bucket has no traffic
+ * so an empty, not-yet-aggregated slot is never painted as real no-traffic.
+ */
+export function bucketState(
+  bucket: MonitorMatrixBucket,
+  coverage?: MonitorCoverage | null,
+  bucketSeconds?: number,
+): ChannelStatusState {
+  if (!bucket || !bucket.metrics) return 'no_traffic'
+  const dataStatus = bucketDataStatus(
+    bucket.bucket_start,
+    coverage,
+    bucketSeconds,
+    bucket.data_status,
+  )
+  if (!metricHasTraffic(bucket.metrics)) {
+    if (dataStatus === 'unavailable') return 'unavailable'
+    if (dataStatus === 'pending') return 'pending'
+    if (dataStatus === 'partial') return 'partial'
+    return 'no_traffic'
+  }
+  if (bucketSampleStatus(bucket) === 'insufficient') return 'insufficient'
   return classifyTrafficHealth(bucket.health, bucket.metrics)
 }
 
 /** State of a channel row. Idle channels are "unknown" (grey dot). */
 export function channelState(row: MonitorMatrixRow): ChannelStatusState {
   if (!row || !row.metrics || !metricHasTraffic(row.metrics)) return 'unknown'
+  if (row.health?.insufficient_samples === true || row.health?.overall === 'unknown') {
+    return 'insufficient'
+  }
   return classifyTrafficHealth(row.health, row.metrics)
 }
 
