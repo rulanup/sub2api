@@ -468,6 +468,10 @@ func (r *channelMonitorV2Repository) GetMatrix(ctx context.Context, filter servi
 			bucketKeys = append(bucketKeys, bucket)
 		}
 		sort.Strings(bucketKeys)
+		// Availability: share of traffic-bearing buckets that were not critical.
+		// Buckets without traffic stay out of the denominator — an idle channel
+		// has unknown availability, not zero.
+		availability := &channelMonitorV2AvailabilityAccumulator{}
 		for _, bucketKey := range bucketKeys {
 			bucketStart, parseErr := time.Parse(time.RFC3339Nano, bucketKey)
 			if parseErr != nil {
@@ -475,7 +479,16 @@ func (r *channelMonitorV2Repository) GetMatrix(ctx context.Context, filter servi
 			}
 			bucketMetrics := acc.buckets[bucketKey].metric(filter.Bucket.Minutes(), admin)
 			applyIgnoredErrors(&bucketMetrics, ignoredByDimBucket[key][bucketKey])
-			row.Buckets = append(row.Buckets, service.ChannelMonitorV2TrendPoint{BucketStart: bucketStart, Metrics: bucketMetrics, Health: service.ChannelMonitorV2HealthForWithThresholds(bucketMetrics, cfg.HealthThresholds)})
+			bucketHealth := service.ChannelMonitorV2HealthForWithThresholds(bucketMetrics, cfg.HealthThresholds)
+			availability.add(bucketMetrics.RequestCount, bucketHealth.Overall)
+			row.Buckets = append(row.Buckets, service.ChannelMonitorV2TrendPoint{BucketStart: bucketStart, Metrics: bucketMetrics, Health: bucketHealth})
+		}
+		row.Metrics.AvailabilityRate = availability.rate()
+		if key.groupID > 0 {
+			if info, ok := groupInfo[key.groupID]; ok && info.rateMultiplier > 0 {
+				multiplier := info.rateMultiplier
+				row.GroupRateMultiplier = &multiplier
+			}
 		}
 		result.Items = append(result.Items, row)
 	}
@@ -637,9 +650,41 @@ func channelMonitorV2RestrictedGroupScopeEmpty(filter service.ChannelMonitorV2Fi
 	return empty
 }
 
+// channelMonitorV2AvailabilityAccumulator tracks the share of traffic-bearing
+// buckets that were not critical. Buckets without traffic are excluded from the
+// denominator: an idle channel has unknown availability, not zero availability.
+type channelMonitorV2AvailabilityAccumulator struct {
+	trafficBuckets int64
+	healthyBuckets int64
+}
+
+// add records one bucket. overall is the bucket health band.
+func (a *channelMonitorV2AvailabilityAccumulator) add(requestCount int64, overall string) {
+	if requestCount <= 0 {
+		return
+	}
+	a.trafficBuckets++
+	if overall != service.ChannelMonitorV2HealthCritical {
+		a.healthyBuckets++
+	}
+}
+
+// rate returns the availability share, or nil when no bucket carried traffic.
+func (a *channelMonitorV2AvailabilityAccumulator) rate() *float64 {
+	if a == nil || a.trafficBuckets == 0 {
+		return nil
+	}
+	value := float64(a.healthyBuckets) / float64(a.trafficBuckets)
+	return &value
+}
+
 type channelMonitorV2GroupInfo struct {
 	name     string
 	platform string
+	// rateMultiplier is the group's billing multiplier (groups.rate_multiplier).
+	// The passive monitor surfaces it next to the group name so operators can
+	// tell tiers apart at a glance (e.g. "Codex Pro x1.5").
+	rateMultiplier float64
 }
 
 func (r *channelMonitorV2Repository) listActiveGroupIDs(ctx context.Context) ([]int64, error) {
@@ -664,7 +709,7 @@ func (r *channelMonitorV2Repository) loadChannelMonitorV2GroupInfo(ctx context.C
 	if len(groupIDs) == 0 {
 		return out, nil
 	}
-	rows, err := r.db.QueryContext(ctx, `SELECT id, COALESCE(name, ''), lower(COALESCE(NULLIF(TRIM(platform), ''), 'unknown')) FROM groups WHERE id = ANY($1) AND deleted_at IS NULL AND status = 'active'`, pq.Array(groupIDs))
+	rows, err := r.db.QueryContext(ctx, `SELECT id, COALESCE(name, ''), lower(COALESCE(NULLIF(TRIM(platform), ''), 'unknown')), COALESCE(rate_multiplier, 1) FROM groups WHERE id = ANY($1) AND deleted_at IS NULL AND status = 'active'`, pq.Array(groupIDs))
 	if err != nil {
 		return nil, err
 	}
@@ -672,10 +717,11 @@ func (r *channelMonitorV2Repository) loadChannelMonitorV2GroupInfo(ctx context.C
 	for rows.Next() {
 		var id int64
 		var name, platform string
-		if err := rows.Scan(&id, &name, &platform); err != nil {
+		var rateMultiplier float64
+		if err := rows.Scan(&id, &name, &platform, &rateMultiplier); err != nil {
 			return nil, err
 		}
-		out[id] = channelMonitorV2GroupInfo{name: name, platform: platform}
+		out[id] = channelMonitorV2GroupInfo{name: name, platform: platform, rateMultiplier: rateMultiplier}
 	}
 	return out, rows.Err()
 }

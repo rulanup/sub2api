@@ -53,6 +53,39 @@ func TestChannelMonitorV2MatrixDimensionKey(t *testing.T) {
 	require.Equal(t, channelMonitorV2MatrixKey{platform: "openai"}, key)
 }
 
+func TestChannelMonitorV2AvailabilityExcludesIdleBuckets(t *testing.T) {
+	acc := &channelMonitorV2AvailabilityAccumulator{}
+	// Idle buckets carry no traffic — they must not enter the denominator.
+	acc.add(0, service.ChannelMonitorV2HealthUnknown)
+	acc.add(0, service.ChannelMonitorV2HealthUnknown)
+	require.Nil(t, acc.rate(), "an idle channel has unknown availability, not zero")
+
+	// Three buckets with traffic: two healthy, one critical.
+	acc.add(120, service.ChannelMonitorV2HealthHealthy)
+	acc.add(90, service.ChannelMonitorV2HealthWarning)
+	acc.add(60, service.ChannelMonitorV2HealthCritical)
+	rate := acc.rate()
+	require.NotNil(t, rate)
+	require.InDelta(t, 2.0/3.0, *rate, 0.0001)
+	acc.add(0, service.ChannelMonitorV2HealthUnknown)
+	require.InDelta(t, 2.0/3.0, *acc.rate(), 0.0001, "idle buckets stay out of the denominator")
+}
+
+func TestChannelMonitorV2AvailabilityCountsUnknownBandAsAvailable(t *testing.T) {
+	// A bucket with traffic but too few samples reports health "unknown".
+	// It is neither critical nor idle, so it counts as available.
+	acc := &channelMonitorV2AvailabilityAccumulator{}
+	acc.add(3, service.ChannelMonitorV2HealthUnknown)
+	rate := acc.rate()
+	require.NotNil(t, rate)
+	require.InDelta(t, 1.0, *rate, 0.0001)
+}
+
+func TestChannelMonitorV2AvailabilityNilAccumulator(t *testing.T) {
+	var acc *channelMonitorV2AvailabilityAccumulator
+	require.Nil(t, acc.rate())
+}
+
 func TestChannelMonitorV2HistogramPercentilesAreMergedFromCounts(t *testing.T) {
 	// 100 samples: 50@100, 40@500, 10@1000
 	// target = int64(total*p + 0.999999) truncates: p50→50, p90→90, p95→95

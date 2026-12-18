@@ -14,6 +14,15 @@ const (
 	ChannelMonitorV2TaxonomyVersion = 1
 )
 
+// Channel monitor health bands. The overall band drives the pulse-cell
+// colouring in the UI and the availability accounting in the repository.
+const (
+	ChannelMonitorV2HealthHealthy  = "healthy"
+	ChannelMonitorV2HealthWarning  = "warning"
+	ChannelMonitorV2HealthCritical = "critical"
+	ChannelMonitorV2HealthUnknown  = "unknown"
+)
+
 var (
 	ErrChannelMonitorV2InvalidRange   = errors.New("invalid channel monitor v2 range")
 	ErrChannelMonitorV2InvalidGroupBy = errors.New("invalid channel monitor v2 group_by")
@@ -89,18 +98,23 @@ type ChannelMonitorV2Filter struct {
 }
 
 type ChannelMonitorV2Metric struct {
-	SuccessRequests          int64                   `json:"success_requests"`
-	ErrorRequests            int64                   `json:"error_requests"`
-	RequestCount             int64                   `json:"request_count"`
-	InputTokens              int64                   `json:"input_tokens"`
-	OutputTokens             int64                   `json:"output_tokens"`
-	CacheCreationTokens      int64                   `json:"cache_creation_tokens"`
-	CacheReadTokens          int64                   `json:"cache_read_tokens"`
-	TokenCount               int64                   `json:"token_count"`
-	RPM                      float64                 `json:"rpm"`
-	TPM                      float64                 `json:"tpm"`
-	ErrorRate                float64                 `json:"error_rate"`
-	SuccessRate              float64                 `json:"success_rate"`
+	SuccessRequests     int64   `json:"success_requests"`
+	ErrorRequests       int64   `json:"error_requests"`
+	RequestCount        int64   `json:"request_count"`
+	InputTokens         int64   `json:"input_tokens"`
+	OutputTokens        int64   `json:"output_tokens"`
+	CacheCreationTokens int64   `json:"cache_creation_tokens"`
+	CacheReadTokens     int64   `json:"cache_read_tokens"`
+	TokenCount          int64   `json:"token_count"`
+	RPM                 float64 `json:"rpm"`
+	TPM                 float64 `json:"tpm"`
+	ErrorRate           float64 `json:"error_rate"`
+	SuccessRate         float64 `json:"success_rate"`
+	// AvailabilityRate is the share of traffic-bearing buckets that were
+	// healthy. Buckets without traffic are excluded from the denominator
+	// (they are unknown, not unavailable), so an idle channel reports nil
+	// rather than a misleading 0% or 100%.
+	AvailabilityRate         *float64                `json:"availability_rate,omitempty"`
 	CacheRate                float64                 `json:"cache_rate"`
 	CacheRateNumerator       int64                   `json:"cache_rate_numerator"`
 	CacheRateDenominator     int64                   `json:"cache_rate_denominator"`
@@ -244,13 +258,16 @@ type ChannelMonitorV2ModelRow struct {
 }
 
 type ChannelMonitorV2MatrixRow struct {
-	Platform  string                       `json:"platform"`
-	GroupID   *int64                       `json:"group_id,omitempty"`
-	GroupName string                       `json:"group_name,omitempty"`
-	Model     string                       `json:"model,omitempty"`
-	Metrics   ChannelMonitorV2Metric       `json:"metrics"`
-	Health    ChannelMonitorV2Health       `json:"health"`
-	Buckets   []ChannelMonitorV2TrendPoint `json:"buckets"`
+	Platform  string `json:"platform"`
+	GroupID   *int64 `json:"group_id,omitempty"`
+	GroupName string `json:"group_name,omitempty"`
+	// GroupRateMultiplier mirrors groups.rate_multiplier so the UI can show
+	// the tier multiplier next to the channel name (e.g. "x1.5").
+	GroupRateMultiplier *float64                     `json:"group_rate_multiplier,omitempty"`
+	Model               string                       `json:"model,omitempty"`
+	Metrics             ChannelMonitorV2Metric       `json:"metrics"`
+	Health              ChannelMonitorV2Health       `json:"health"`
+	Buckets             []ChannelMonitorV2TrendPoint `json:"buckets"`
 }
 
 type ChannelMonitorV2Matrix struct {
