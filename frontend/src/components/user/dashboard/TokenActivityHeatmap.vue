@@ -504,6 +504,9 @@ const grid = computed<GridModel | null>(() => {
 
 const gridStyle = computed(() => ({
   gridTemplateColumns: `repeat(${grid.value?.cols || 1}, minmax(0, 1fr))`,
+  // Never squeeze a 53-week grid into a phone width: keep a readable minimum
+  // column size and let the container scroll horizontally instead.
+  minWidth: `${(grid.value?.cols || 1) * 12}px`,
 }))
 const columnTemplate = computed(() => ({
   gridTemplateColumns: `repeat(${grid.value?.cols || 1}, minmax(0, 1fr))`,
