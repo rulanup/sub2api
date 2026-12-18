@@ -1,5 +1,20 @@
 <template>
   <div class="space-y-4">
+    <!--
+      The admin matrix endpoint is guarded server-side: it only answers when
+      channel_monitor_enabled=true AND channel_monitor_mode=v2. Outside that
+      mode we must not call it at all, so the panel explains why it is idle.
+    -->
+    <div
+      v-if="!isV2Mode"
+      class="card p-4 text-sm text-amber-700 dark:text-amber-300"
+      role="status"
+      data-testid="admin-channel-status-inactive"
+    >
+      {{ t('channelMonitorV2.admin.channelsInactive') }}
+    </div>
+
+    <template v-else>
     <div class="card p-4 dark:!bg-dark-800">
       <div class="flex flex-wrap items-center gap-2">
         <div class="tabs inline-flex shrink-0" role="group" :aria-label="t('channelMonitorV2.timeRange')">
@@ -71,6 +86,7 @@
     >
       {{ t('channelMonitorV2.cards.emptyTitle') }}
     </div>
+    </template>
   </div>
 </template>
 
@@ -90,6 +106,7 @@ import type {
   MonitorRange,
 } from '@/api/channelMonitorV2'
 import { extractApiErrorMessage } from '@/utils/apiError'
+import { isChannelMonitorV2Mode } from '@/utils/featureFlags'
 import { useAppStore } from '@/stores/app'
 
 /** Mirrors the option shape accepted by FilterMultiSelect. */
@@ -101,6 +118,8 @@ interface SelectOption {
 
 const { t } = useI18n()
 const appStore = useAppStore()
+// The admin matrix endpoint only answers in V2 passive mode.
+const isV2Mode = computed(() => isChannelMonitorV2Mode())
 
 const range = ref<MonitorRange>('24h')
 const selectedPlatforms = ref<string[]>([])
@@ -152,6 +171,10 @@ function clearDimensionFilters() {
 }
 
 async function reload() {
+  if (!isV2Mode.value) {
+    matrix.value = null
+    return
+  }
   abortController?.abort()
   const ctrl = new AbortController()
   abortController = ctrl
@@ -174,6 +197,10 @@ async function reload() {
 }
 
 async function loadDimensions() {
+  if (!isV2Mode.value) {
+    dimensions.value = null
+    return
+  }
   try {
     dimensions.value = await api.getDimensions(
       { range: range.value, platforms: [], groupIds: [], models: [] },
@@ -188,7 +215,18 @@ watch([range, selectedPlatforms, selectedGroupIds], () => {
   void reload()
 })
 
-onMounted(() => {
+watch(isV2Mode, () => {
+  void loadDimensions()
+  void reload()
+})
+
+onMounted(async () => {
+  // The V2 guard reads cached public settings; make sure they are loaded
+  // before deciding the mode, otherwise the first render would wrongly
+  // treat the panel as inactive.
+  if (!appStore.publicSettingsLoaded) {
+    await appStore.fetchPublicSettings().catch(() => null)
+  }
   void loadDimensions()
   void reload()
 })

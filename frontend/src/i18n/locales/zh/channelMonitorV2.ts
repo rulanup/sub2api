@@ -144,6 +144,7 @@ export default {
       tabV1History: 'V1 历史（当前模式未启用探测）',
       subTabConfig: '聚合配置',
       subTabChannels: '渠道状态',
+      channelsInactive: '渠道状态看板仅在 V2 被动监控模式下可用。请先在「系统设置 > 监控」中启用监控并切换到 V2 模式。',
     },
   },
 }

@@ -15,7 +15,18 @@ vi.mock('@/api/channelMonitorV2', async (importOriginal) => {
 })
 
 vi.mock('@/stores/app', () => ({
-  useAppStore: () => ({ showError, showSuccess: vi.fn() }),
+  useAppStore: () => ({
+    showError,
+    showSuccess: vi.fn(),
+    publicSettingsLoaded: true,
+    fetchPublicSettings: vi.fn().mockResolvedValue(null),
+  }),
+}))
+
+const { v2Mode } = vi.hoisted(() => ({ v2Mode: { value: true } }))
+
+vi.mock('@/utils/featureFlags', () => ({
+  isChannelMonitorV2Mode: () => v2Mode.value,
 }))
 
 vi.mock('vue-i18n', async () => {
@@ -44,6 +55,7 @@ function mountPanel() {
 describe('AdminChannelStatusPanel', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    v2Mode.value = true
     getDimensions.mockResolvedValue({ platforms: [], groups: [], models: [] })
     getMatrix.mockResolvedValue({
       coverage: { bucket_seconds: 300 },
@@ -70,6 +82,16 @@ describe('AdminChannelStatusPanel', () => {
 
     expect(wrapper.find('[role="alert"]').exists()).toBe(true)
     expect(showError).toHaveBeenCalled()
+  })
+
+  it('does not call the admin matrix endpoint outside V2 passive mode', async () => {
+    v2Mode.value = false
+    const wrapper = mountPanel()
+    await flushPromises()
+
+    expect(getMatrix).not.toHaveBeenCalled()
+    expect(getDimensions).not.toHaveBeenCalled()
+    expect(wrapper.find('[data-testid="admin-channel-status-inactive"]').exists()).toBe(true)
   })
 
   it('hands the matrix rows to the channel status board', async () => {

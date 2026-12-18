@@ -149,6 +149,8 @@ export default {
       tabV1History: 'V1 history (probes not active in current mode)',
       subTabConfig: 'Aggregation config',
       subTabChannels: 'Channel status',
+      channelsInactive:
+        'The channel status board is only available in V2 passive monitoring mode. Enable monitoring and switch to V2 in System Settings > Monitor first.',
     },
   },
 }
