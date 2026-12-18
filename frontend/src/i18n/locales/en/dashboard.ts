@@ -28,6 +28,7 @@ export default {
       legendMore: 'More',
       tokensUnit: 'tokens',
       loadFailed: 'Failed to load token activity data',
+      empty: 'No token activity yet',
     },
     avgResponse: 'Avg Response',
     averageTime: 'Average time',

@@ -39,6 +39,9 @@
     <div v-else-if="errorMessage" class="rounded-lg bg-red-50 p-3 text-sm text-red-600 dark:bg-red-950/40 dark:text-red-400" role="alert">
       {{ errorMessage }}
     </div>
+    <div v-else-if="!cells.length" class="flex min-h-[120px] items-center justify-center text-sm text-gray-400" data-testid="token-activity-empty">
+      {{ t('dashboard.tokenActivity.empty') }}
+    </div>
     <div v-else>
       <div class="heatmap" :style="gridStyle">
         <span

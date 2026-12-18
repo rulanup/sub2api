@@ -104,6 +104,19 @@ describe('TokenActivityHeatmap', () => {
     expect(classes.some((c) => c.includes('token-activity-empty'))).toBe(true)
   })
 
+  it('shows an empty state when the account has no activity yet', async () => {
+    getTokenActivity.mockResolvedValue({
+      ...payload,
+      days: [],
+      stats: { total_tokens: 0, peak_tokens: 0, current_streak: 0, longest_streak: 0, active_days: 0 },
+    })
+    const wrapper = mountHeatmap()
+    await flushPromises()
+
+    expect(wrapper.find('[data-testid="token-activity-empty"]').exists()).toBe(true)
+    expect(wrapper.findAll('.heatmap-cell')).toHaveLength(0)
+  })
+
   it('requests the admin endpoint when the admin prop is set', async () => {
     mount(TokenActivityHeatmap, {
       props: { admin: true },

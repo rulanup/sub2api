@@ -28,6 +28,7 @@ export default {
       legendMore: '多',
       tokensUnit: 'Token',
       loadFailed: 'Token 活动数据加载失败',
+      empty: '暂无 Token 活动数据',
     },
     avgResponse: '平均响应',
     averageTime: '平均时间',
