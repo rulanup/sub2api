@@ -79,6 +79,37 @@ type DashboardStats struct {
 	Tpm int64 `json:"tpm"` // 近5分钟平均每分钟Token数
 }
 
+// TokenActivityDay is one calendar day of token activity for the heatmap.
+// Tokens counts every token billed to the user that day: input, output,
+// cache creation and cache read.
+type TokenActivityDay struct {
+	Date     string `json:"date"`
+	Tokens   int64  `json:"tokens"`
+	Requests int64  `json:"requests"`
+}
+
+// TokenActivityStats summarises the daily activity series.
+type TokenActivityStats struct {
+	// TotalTokens is the sum of every day in the window.
+	TotalTokens int64 `json:"total_tokens"`
+	// PeakTokens is the largest single-day token count.
+	PeakTokens int64 `json:"peak_tokens"`
+	// CurrentStreak counts consecutive active days ending at the last day
+	// of the window. A day is active when it carries at least one request.
+	CurrentStreak int `json:"current_streak"`
+	// LongestStreak is the longest run of consecutive active days anywhere
+	// in the window.
+	LongestStreak int `json:"longest_streak"`
+	// ActiveDays counts the days that carried at least one request.
+	ActiveDays int `json:"active_days"`
+}
+
+// TokenActivity is the full payload behind the "Token activity" heatmap.
+type TokenActivity struct {
+	Stats TokenActivityStats `json:"stats"`
+	Days  []TokenActivityDay `json:"days"`
+}
+
 // TrendDataPoint represents a single point in trend data
 type TrendDataPoint struct {
 	Date                string  `json:"date"`

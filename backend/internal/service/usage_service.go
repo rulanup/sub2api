@@ -335,6 +335,27 @@ func (s *UsageService) GetUsageTrendWithFilters(ctx context.Context, startTime, 
 	return trend, nil
 }
 
+// userTokenActivityReader is the narrow repository contract the token
+// activity heatmap needs. Keeping it separate from UsageLogRepository avoids
+// breaking every repository stub that implements the wide interface.
+type userTokenActivityReader interface {
+	GetUserTokenActivity(ctx context.Context, userID int64, startTime, endTime time.Time) (*usagestats.TokenActivity, error)
+}
+
+// GetUserTokenActivity returns the per-day token activity series of one user
+// together with the heatmap summary statistics.
+func (s *UsageService) GetUserTokenActivity(ctx context.Context, userID int64, startTime, endTime time.Time) (*usagestats.TokenActivity, error) {
+	reader, ok := s.usageRepo.(userTokenActivityReader)
+	if !ok {
+		return nil, fmt.Errorf("usage repository does not support token activity")
+	}
+	activity, err := reader.GetUserTokenActivity(ctx, userID, startTime, endTime)
+	if err != nil {
+		return nil, fmt.Errorf("get user token activity: %w", err)
+	}
+	return activity, nil
+}
+
 // GetUserModelStats returns per-user model usage stats.
 func (s *UsageService) GetUserModelStats(ctx context.Context, userID int64, startTime, endTime time.Time) ([]usagestats.ModelStat, error) {
 	stats, err := s.usageRepo.GetUserModelStats(ctx, userID, startTime, endTime)

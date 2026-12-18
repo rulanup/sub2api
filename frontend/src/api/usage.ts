@@ -4,6 +4,7 @@
  */
 
 import { apiClient } from './client'
+import { getBrowserTimeZone } from '@/utils/format'
 import type {
   UsageLog,
   UsageQueryParams,
@@ -75,6 +76,33 @@ export interface TrendResponse {
   start_date: string
   end_date: string
   granularity: string
+}
+
+/** One calendar day of token activity for the heatmap. */
+export interface TokenActivityDay {
+  date: string
+  tokens: number
+  requests: number
+}
+
+/** Summary metrics shown above the heatmap. */
+export interface TokenActivityStats {
+  total_tokens: number
+  peak_tokens: number
+  current_streak: number
+  longest_streak: number
+  active_days: number
+}
+
+/** The window the heatmap covers. */
+export type TokenActivityPeriod = 'day' | 'week' | 'month' | 'year'
+
+export interface TokenActivityResponse {
+  period: TokenActivityPeriod
+  start_date: string
+  end_date: string
+  stats: TokenActivityStats
+  days: TokenActivityDay[]
 }
 
 export interface ModelStatsResponse {
@@ -273,6 +301,19 @@ export async function getDashboardTrend(params?: TrendParams): Promise<TrendResp
 }
 
 /**
+ * Get the token activity heatmap series for the current user.
+ * @param period - How far back the daily series reaches
+ */
+export async function getTokenActivity(
+  period: TokenActivityPeriod = 'year',
+): Promise<TokenActivityResponse> {
+  const { data } = await apiClient.get<TokenActivityResponse>('/usage/dashboard/token-activity', {
+    params: { period, timezone: getBrowserTimeZone() },
+  })
+  return data
+}
+
+/**
  * Get user model usage statistics
  * @param params - Query parameters for filtering
  * @returns Model usage statistics for current user
@@ -393,6 +434,7 @@ export const usageAPI = {
   getDashboardStats,
   getDashboardTrend,
   getDashboardModels,
+  getTokenActivity,
   getMyApiKeyDailyUsage,
   getDashboardSnapshotV2,
   getDashboardApiKeysUsage,
