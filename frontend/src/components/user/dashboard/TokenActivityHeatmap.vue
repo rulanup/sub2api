@@ -245,6 +245,12 @@ const DAY = 86400000
 const windowRange = computed<{ start: Date; end: Date }>(() => {
   const n = nowRef.value
   const sod = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate())
+  // Rolling ranges snap to local midnight so day buckets line up with the
+  // calendar and streaks stay correct.
+  const rollingDays = (days: number) => {
+    const end = new Date(sod(n).getTime() + DAY)
+    return { start: new Date(end.getTime() - days * DAY), end }
+  }
   switch (range.value) {
     case 'today': {
       const s = sod(n)
@@ -257,17 +263,17 @@ const windowRange = computed<{ start: Date; end: Date }>(() => {
     case '24h':
       return { start: new Date(n.getTime() - DAY), end: n }
     case '7d':
-      return { start: new Date(n.getTime() - 7 * DAY), end: n }
+      return rollingDays(7)
     case '30d':
-      return { start: new Date(n.getTime() - 30 * DAY), end: n }
+      return rollingDays(30)
     case 'month':
       return { start: new Date(n.getFullYear(), n.getMonth(), 1), end: new Date(n.getFullYear(), n.getMonth() + 1, 1) }
     case '90d':
-      return { start: new Date(n.getTime() - 90 * DAY), end: n }
+      return rollingDays(90)
     case 'year':
       return { start: new Date(n.getFullYear(), 0, 1), end: new Date(n.getFullYear() + 1, 0, 1) }
     case '365d':
-      return { start: new Date(n.getTime() - 365 * DAY), end: n }
+      return rollingDays(365)
     default: {
       const s = customStart.value ? new Date(customStart.value + 'T00:00:00') : sod(n)
       const e = customEnd.value ? new Date(customEnd.value + 'T00:00:00') : sod(n)
