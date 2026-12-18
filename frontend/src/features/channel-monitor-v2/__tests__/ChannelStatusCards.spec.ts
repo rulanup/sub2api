@@ -29,6 +29,13 @@ const i18nT = (key: string, params?: Record<string, unknown>) => {
     'channelMonitorV2.bucket.minutes': '{count} 分钟粒度',
     'channelMonitorV2.bucket.hours': '{count} 小时粒度',
     'channelMonitorV2.bucket.days': '{count} 天粒度',
+    'channelMonitorV2.metrics.requests': '请求数',
+    'channelMonitorV2.metrics.successRate': '成功率',
+    'channelMonitorV2.metrics.errorRate': '错误率',
+    'channelMonitorV2.metrics.cacheRate': '缓存率',
+    'channelMonitorV2.metrics.ttftP50': '首 Token P50',
+    'channelMonitorV2.metrics.ttftP90': '首 Token P90',
+    'channelMonitorV2.metrics.durationP50': '请求时长 P50',
   }
   const template = map[key] || key
   return template.replace(/\{(\w+)\}/g, (_, name) => String(params?.[name] ?? ''))
@@ -53,6 +60,8 @@ import {
   channelState,
   formatAvailability,
   formatRateMultiplier,
+  metricHasTraffic,
+  successRateText,
   weightedAvailability,
 } from '../channelStatusCards'
 import type { MonitorHealth, MonitorMatrixRow, MonitorMetric } from '@/api/channelMonitorV2'
@@ -206,7 +215,8 @@ describe('ChannelStatusCards', () => {
     const tooltip = wrapper.find('[data-testid="bucket-tooltip"]')
     expect(tooltip.exists()).toBe(true)
     expect(tooltip.text()).toContain('性能下降')
-    expect(tooltip.text()).toContain('首 Token 中位数')
+    expect(tooltip.text()).toContain('首 Token P50')
+    expect(tooltip.text()).toContain('请求数')
 
     // Leaving the cell hides the tooltip again.
     await wrapper.findAll('.pulse-cell')[0].trigger('mouseleave')
@@ -249,9 +259,37 @@ describe('ChannelStatusCards', () => {
     })
 
     expect(wrapper.text()).toContain('无数据')
-    // No buckets: a grey placeholder strip instead of an empty row.
+    // No buckets and no coverage: the track renders without any bars.
     expect(wrapper.findAll('.pulse-cell')).toHaveLength(0)
-    expect(wrapper.find('.pulse-track--empty').exists()).toBe(true)
+  })
+
+  it('pads a sparse channel to the full timeline of the requested window', () => {
+    const wrapper = mount(ChannelStatusCards, {
+      props: {
+        rows: [
+          row({
+            buckets: [
+              {
+                bucket_start: '2026-12-18T00:01:00Z',
+                metrics: metrics(3),
+                health: health('healthy', 3),
+              } as never,
+            ],
+          }),
+        ],
+        coverage: {
+          requested_start: '2026-12-18T00:00:00Z',
+          requested_end: '2026-12-18T01:30:00Z',
+          bucket_seconds: 60,
+        } as never,
+        bucketSeconds: 60,
+      },
+      attachTo: document.body,
+      global: { stubs: { Icon: true } },
+    })
+
+    // 90 minutes at one-minute buckets -> 90 bars, idle slots stay grey.
+    expect(wrapper.findAll('.pulse-cell')).toHaveLength(90)
   })
 
   it('shows the request-weighted platform availability in the card header', () => {
@@ -356,5 +394,61 @@ describe('channelStatusCards helpers', () => {
     expect(bucketState(bucket('2026-09-01T10:00:00Z', 10, 'warning'))).toBe('degraded')
     expect(bucketState(bucket('2026-09-01T10:00:00Z', 10, 'critical'))).toBe('critical')
     expect(bucketState(bucket('2026-09-01T10:00:00Z', 0, 'healthy'))).toBe('no_traffic')
+  })
+
+  it('keeps traffic visible when absolute volume is redacted', () => {
+    const redacted = metrics(0, {
+      has_traffic: true,
+      request_count: 0,
+      success_requests: 0,
+      error_requests: 0,
+      rpm: 0,
+      tpm: 0,
+      error_rate: 0,
+    })
+    expect(metricHasTraffic(redacted)).toBe(true)
+    expect(successRateText(redacted)).toBe('100.0%')
+    expect(
+      bucketState({ bucket_start: '2026-09-01T10:00:00Z', metrics: redacted, health: health('unknown', 0) }),
+    ).toBe('healthy')
+    expect(channelState(row({ metrics: redacted, health: health('unknown', 0) }))).toBe('healthy')
+  })
+
+  it('falls back to error-rate thresholds for sparse traffic buckets', () => {
+    const sparse = (errorRate: number) =>
+      bucketState({
+        bucket_start: '2026-09-01T10:00:00Z',
+        metrics: metrics(0, { has_traffic: true, request_count: 0, error_rate: errorRate }),
+        health: health('unknown', 0),
+      })
+    expect(sparse(0)).toBe('healthy')
+    expect(sparse(0.1)).toBe('degraded')
+    expect(sparse(0.3)).toBe('critical')
+  })
+
+  it('pads every supported window to the fixed bar count', () => {
+    const cases: Array<[string, string, number, number]> = [
+      ['2026-12-18T00:00:00Z', '2026-12-18T01:30:00Z', 60, 90],
+      ['2026-12-17T14:45:00Z', '2026-12-18T14:45:00Z', 900, 96],
+      ['2026-12-11T16:00:00Z', '2026-12-18T16:00:00Z', 7200, 84],
+      ['2026-11-18T16:00:00Z', '2026-12-18T16:00:00Z', 28800, 90],
+    ]
+    for (const [start, end, bucketSeconds, expected] of cases) {
+      const wrapper = mount(ChannelStatusCards, {
+        props: {
+          rows: [row({ buckets: [] })],
+          coverage: {
+            requested_start: start,
+            requested_end: end,
+            bucket_seconds: bucketSeconds,
+          } as never,
+          bucketSeconds,
+        },
+        attachTo: document.body,
+        global: { stubs: { Icon: true } },
+      })
+      expect(wrapper.findAll('.pulse-cell')).toHaveLength(expected)
+      wrapper.unmount()
+    }
   })
 })

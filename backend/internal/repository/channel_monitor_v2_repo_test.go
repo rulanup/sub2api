@@ -493,6 +493,65 @@ func TestRedactChannelMonitorV2MetricZerosVolume(t *testing.T) {
 	require.Equal(t, 5.0, m.RPM)
 }
 
+func TestChannelMonitorV2SourceTierSelection(t *testing.T) {
+	now := time.Date(2026, 12, 18, 14, 40, 0, 0, time.UTC)
+	cases := []struct {
+		name   string
+		filter service.ChannelMonitorV2Filter
+		table  string
+		source int
+	}{
+		{
+			name:   "90m uses 1m facts",
+			filter: service.ChannelMonitorV2Filter{Start: now.Add(-90 * time.Minute), End: now, Bucket: time.Minute},
+			table:  "channel_monitor_v2_metrics_1m",
+			source: 60,
+		},
+		{
+			name:   "24h merges 5m rollup into 15m buckets",
+			filter: service.ChannelMonitorV2Filter{Start: now.Add(-24 * time.Hour), End: now, Bucket: 15 * time.Minute},
+			table:  "channel_monitor_v2_metrics_rollup",
+			source: 300,
+		},
+		{
+			name:   "7d merges 1h rollup into 2h buckets",
+			filter: service.ChannelMonitorV2Filter{Start: now.Add(-7 * 24 * time.Hour), End: now, Bucket: 2 * time.Hour},
+			table:  "channel_monitor_v2_metrics_rollup",
+			source: 3600,
+		},
+		{
+			name:   "30d merges 1h rollup into 8h buckets",
+			filter: service.ChannelMonitorV2Filter{Start: now.Add(-30 * 24 * time.Hour), End: now, Bucket: 8 * time.Hour},
+			table:  "channel_monitor_v2_metrics_rollup",
+			source: 3600,
+		},
+		{
+			name:   "exact rollup tier is served directly",
+			filter: service.ChannelMonitorV2Filter{Start: now.Add(-24 * time.Hour), End: now, Bucket: 5 * time.Minute},
+			table:  "channel_monitor_v2_metrics_rollup",
+			source: 300,
+		},
+	}
+	for _, tc := range cases {
+		require.Equal(t, tc.source, channelMonitorV2SourceBucketSeconds(tc.filter, channelMonitorV2FamilyMetrics), tc.name)
+		require.Equal(t, tc.table, channelMonitorV2MetricsTable(tc.filter), tc.name)
+	}
+}
+
+func TestChannelMonitorV2WhereWithRollupFiltersSourceTier(t *testing.T) {
+	now := time.Date(2026, 12, 18, 14, 40, 0, 0, time.UTC)
+	filter := service.ChannelMonitorV2Filter{
+		Start: now.Add(-7 * 24 * time.Hour), End: now, Bucket: 2 * time.Hour,
+	}
+	cfg := service.ChannelMonitorV2Config{
+		Platforms: []service.ChannelMonitorV2PlatformConfig{{Platform: "openai", Enabled: true}},
+	}
+	where, args, source := channelMonitorV2WhereWithRollup(filter, cfg, "m", channelMonitorV2FamilyMetrics)
+	require.Equal(t, 3600, source)
+	require.Contains(t, where, "m.bucket_seconds = $")
+	require.Equal(t, 3600, args[len(args)-1])
+}
+
 func TestChannelMonitorV2CatalogFilterClearsMultiSelectDimensions(t *testing.T) {
 	start := time.Unix(1, 0)
 	end := time.Unix(2, 0)

@@ -131,7 +131,7 @@ func (r *channelMonitorV2Repository) GetDimensions(ctx context.Context, filter s
 	// Time/coverage still come from the request filter; config scope (enabled platforms,
 	// group allow-list, display-model collapse) still applies.
 	catalogFilter := channelMonitorV2CatalogFilter(channelMonitorV2CommonCoverageFilter(filter, *coverage))
-	where, args, _ := channelMonitorV2WhereWithRollup(catalogFilter, cfg, "m")
+	where, args, _ := channelMonitorV2WhereWithRollup(catalogFilter, cfg, "m", channelMonitorV2FamilyMetrics)
 	query := `SELECT m.platform, COALESCE(g.name, ''), lower(COALESCE(NULLIF(TRIM(g.platform), ''), 'unknown')), m.group_id, m.model,
 	                 SUM(m.success_requests + m.error_requests)
 	          FROM ` + channelMonitorV2MetricsTable(catalogFilter) + ` m
@@ -732,7 +732,7 @@ func (r *channelMonitorV2Repository) GetErrors(ctx context.Context, filter servi
 		return nil, err
 	}
 	filter = channelMonitorV2CommonCoverageFilter(filter, *coverage)
-	where, args, _ := channelMonitorV2WhereWithRollup(filter, cfg, "e")
+	where, args, _ := channelMonitorV2WhereWithRollup(filter, cfg, "e", channelMonitorV2FamilyError)
 	rows, err := r.db.QueryContext(ctx, `SELECT e.platform,e.model,e.error_category,SUM(e.error_requests) FROM `+channelMonitorV2ErrorMetricsTable(filter)+` e `+where+` AND e.taxonomy_version = `+fmt.Sprint(service.ChannelMonitorV2TaxonomyVersion)+` GROUP BY e.platform,e.model,e.error_category`, args...)
 	if err != nil {
 		return nil, err
@@ -903,7 +903,7 @@ func (r *channelMonitorV2Repository) GetUsers(ctx context.Context, filter servic
 	}
 	effectiveFilter := channelMonitorV2CommonCoverageFilter(filter, *coverage)
 	filter = effectiveFilter
-	where, args, _ := channelMonitorV2WhereWithRollup(filter, cfg, "m")
+	where, args, _ := channelMonitorV2WhereWithRollup(filter, cfg, "m", channelMonitorV2FamilyUser)
 	query := `SELECT m.user_id,COALESCE(u.email,''),COALESCE(u.username,''),m.platform,m.model,
 	SUM(m.success_requests),SUM(m.error_requests),SUM(m.input_tokens),SUM(m.output_tokens),SUM(m.cache_creation_tokens),SUM(m.cache_read_tokens),SUM(m.ttft_sum_ms),SUM(m.ttft_count),SUM(m.duration_sum_ms),SUM(m.duration_count)
 	FROM ` + channelMonitorV2UserMetricsTable(filter) + ` m LEFT JOIN users u ON u.id=m.user_id ` + where + ` GROUP BY m.user_id,u.email,u.username,m.platform,m.model`
@@ -985,11 +985,11 @@ func (r *channelMonitorV2Repository) GetUsers(ctx context.Context, filter servic
 }
 
 func (r *channelMonitorV2Repository) loadFacts(ctx context.Context, filter service.ChannelMonitorV2Filter, cfg service.ChannelMonitorV2Config, byBucket bool) ([]channelMonitorV2Fact, error) {
-	where, args, bucketSeconds := channelMonitorV2WhereWithRollup(filter, cfg, "m")
+	where, args, sourceSeconds := channelMonitorV2WhereWithRollup(filter, cfg, "m", channelMonitorV2FamilyMetrics)
 	bucketExpr := "MIN(m.bucket_start)"
 	group := "m.platform,m.group_id,g.name,m.model"
 	if byBucket {
-		if bucketSeconds > 0 {
+		if sourceSeconds == int(filter.Bucket.Seconds()) {
 			bucketExpr = "m.bucket_start"
 			group = bucketExpr + "," + group
 		} else {
@@ -1019,7 +1019,7 @@ func (r *channelMonitorV2Repository) loadFacts(ctx context.Context, filter servi
 }
 
 func (r *channelMonitorV2Repository) loadHistograms(ctx context.Context, filter service.ChannelMonitorV2Filter, cfg service.ChannelMonitorV2Config, userID int64, byBucket bool) ([]channelMonitorV2Histogram, error) {
-	where, args, bucketSeconds := channelMonitorV2WhereWithRollup(filter, cfg, "h")
+	where, args, sourceSeconds := channelMonitorV2WhereWithRollup(filter, cfg, "h", channelMonitorV2FamilyHistogram)
 	if userID < 0 {
 		where += " AND h.user_id > 0"
 	} else {
@@ -1029,7 +1029,7 @@ func (r *channelMonitorV2Repository) loadHistograms(ctx context.Context, filter 
 	bucketExpr := "MIN(h.bucket_start)"
 	group := "h.platform,h.group_id,h.model,h.user_id,h.metric,h.upper_bound_ms"
 	if byBucket {
-		if bucketSeconds > 0 {
+		if sourceSeconds == int(filter.Bucket.Seconds()) {
 			bucketExpr = "h.bucket_start"
 			group = bucketExpr + "," + group
 		} else {
@@ -1157,48 +1157,116 @@ func channelMonitorV2HistoryCoverageComplete(coverageStart, filterStart time.Tim
 	return !coverageStart.After(filterStart)
 }
 
-func channelMonitorV2FixedBucketSeconds(filter service.ChannelMonitorV2Filter) int {
-	seconds := int(filter.Bucket.Seconds())
-	switch seconds {
-	case 300, 3600, 43200, 86400:
-		return seconds
+// channelMonitorV2TableFamily identifies one of the four time-series table
+// families served by the passive monitor. Each family has a 1m fact table and a
+// fixed-rollup table (bucket_seconds 300/3600/43200/86400).
+type channelMonitorV2TableFamily int
+
+const (
+	channelMonitorV2FamilyMetrics channelMonitorV2TableFamily = iota
+	channelMonitorV2FamilyUser
+	channelMonitorV2FamilyError
+	channelMonitorV2FamilyHistogram
+)
+
+func channelMonitorV2TablePrefix(family channelMonitorV2TableFamily) string {
+	switch family {
+	case channelMonitorV2FamilyUser:
+		return "channel_monitor_v2_user_metrics"
+	case channelMonitorV2FamilyError:
+		return "channel_monitor_v2_error_metrics"
+	case channelMonitorV2FamilyHistogram:
+		return "channel_monitor_v2_latency_histograms"
 	default:
+		return "channel_monitor_v2_metrics"
+	}
+}
+
+func channelMonitorV2FamilyOneMinuteRetention(family channelMonitorV2TableFamily) time.Duration {
+	switch family {
+	case channelMonitorV2FamilyUser:
+		return channelMonitorV2RetentionUser1m
+	case channelMonitorV2FamilyError:
+		return channelMonitorV2RetentionError1m
+	case channelMonitorV2FamilyHistogram:
+		return channelMonitorV2RetentionHistogram1m
+	default:
+		return channelMonitorV2RetentionMetrics1m
+	}
+}
+
+// channelMonitorV2SourceBucketSeconds selects the stored granularity used to
+// serve a display bucket. The 1m facts only live for a few days, so wider
+// windows (7d/30d) must be merged from a coarser rollup tier whose retention
+// covers the requested window. A tier is only usable when its stored
+// granularity divides the display bucket (we can merge, never split).
+func channelMonitorV2SourceBucketSeconds(filter service.ChannelMonitorV2Filter, family channelMonitorV2TableFamily) int {
+	target := int(filter.Bucket.Seconds())
+	if target <= 0 {
 		return 0
 	}
+	// Exact rollup buckets are served straight from their tier.
+	switch target {
+	case 300, 3600, 43200, 86400:
+		return target
+	}
+	window := filter.End.Sub(filter.Start)
+	tiers := []struct {
+		seconds   int
+		retention time.Duration
+	}{
+		{60, channelMonitorV2FamilyOneMinuteRetention(family)},
+		{300, channelMonitorV2RetentionRollup5m},
+		{3600, channelMonitorV2RetentionRollup1h},
+		{43200, channelMonitorV2RetentionRollup12h},
+		{86400, channelMonitorV2RetentionRollup1d},
+	}
+	source := 60
+	for _, tier := range tiers {
+		if target%tier.seconds != 0 {
+			continue
+		}
+		if window > tier.retention {
+			continue
+		}
+		source = tier.seconds
+	}
+	return source
+}
+
+// channelMonitorV2SourceTable returns the physical table that stores the
+// selected source granularity for a filter.
+func channelMonitorV2SourceTable(filter service.ChannelMonitorV2Filter, family channelMonitorV2TableFamily) string {
+	prefix := channelMonitorV2TablePrefix(family)
+	if channelMonitorV2SourceBucketSeconds(filter, family) > 60 {
+		return prefix + "_rollup"
+	}
+	return prefix + "_1m"
 }
 
 func channelMonitorV2MetricsTable(filter service.ChannelMonitorV2Filter) string {
-	if channelMonitorV2FixedBucketSeconds(filter) > 0 {
-		return "channel_monitor_v2_metrics_rollup"
-	}
-	return "channel_monitor_v2_metrics_1m"
+	return channelMonitorV2SourceTable(filter, channelMonitorV2FamilyMetrics)
 }
 
 func channelMonitorV2UserMetricsTable(filter service.ChannelMonitorV2Filter) string {
-	if channelMonitorV2FixedBucketSeconds(filter) > 0 {
-		return "channel_monitor_v2_user_metrics_rollup"
-	}
-	return "channel_monitor_v2_user_metrics_1m"
+	return channelMonitorV2SourceTable(filter, channelMonitorV2FamilyUser)
 }
 
 func channelMonitorV2ErrorMetricsTable(filter service.ChannelMonitorV2Filter) string {
-	if channelMonitorV2FixedBucketSeconds(filter) > 0 {
-		return "channel_monitor_v2_error_metrics_rollup"
-	}
-	return "channel_monitor_v2_error_metrics_1m"
+	return channelMonitorV2SourceTable(filter, channelMonitorV2FamilyError)
 }
 
 func channelMonitorV2HistogramTable(filter service.ChannelMonitorV2Filter) string {
-	if channelMonitorV2FixedBucketSeconds(filter) > 0 {
-		return "channel_monitor_v2_latency_histograms_rollup"
-	}
-	return "channel_monitor_v2_latency_histograms_1m"
+	return channelMonitorV2SourceTable(filter, channelMonitorV2FamilyHistogram)
 }
 
-func channelMonitorV2WhereWithRollup(filter service.ChannelMonitorV2Filter, cfg service.ChannelMonitorV2Config, alias string) (string, []any, int) {
+// channelMonitorV2WhereWithRollup builds the shared WHERE clause and appends
+// the rollup tier filter when the selected source is a rollup table. The third
+// return value is the stored granularity (60 for the 1m tables).
+func channelMonitorV2WhereWithRollup(filter service.ChannelMonitorV2Filter, cfg service.ChannelMonitorV2Config, alias string, family channelMonitorV2TableFamily) (string, []any, int) {
 	where, args := channelMonitorV2Where(filter, cfg, alias)
-	bucketSeconds := channelMonitorV2FixedBucketSeconds(filter)
-	if bucketSeconds > 0 {
+	bucketSeconds := channelMonitorV2SourceBucketSeconds(filter, family)
+	if bucketSeconds > 60 {
 		args = append(args, bucketSeconds)
 		where += fmt.Sprintf(" AND %s.bucket_seconds = $%d", alias, len(args))
 	}
@@ -1393,7 +1461,7 @@ func (a *metricAccumulator) metric(minutes float64, admin bool) service.ChannelM
 	if minutes <= 0 {
 		minutes = 1
 	}
-	m := service.ChannelMonitorV2Metric{SuccessRequests: a.success, ErrorRequests: a.errors, RequestCount: requests, InputTokens: a.input, OutputTokens: a.output, CacheCreationTokens: a.cacheCreation, CacheReadTokens: a.cacheRead, TokenCount: tokens, RPM: float64(requests) / minutes, TPM: float64(tokens) / minutes, CacheRateNumerator: a.cacheRead, CacheRateDenominator: denom, TTFT: latencyMetric(a.ttftSum, a.ttftCount, a.hist["ttft"]), Duration: latencyMetric(a.durationSum, a.durationCount, a.hist["duration"])}
+	m := service.ChannelMonitorV2Metric{SuccessRequests: a.success, ErrorRequests: a.errors, RequestCount: requests, HasTraffic: requests > 0, InputTokens: a.input, OutputTokens: a.output, CacheCreationTokens: a.cacheCreation, CacheReadTokens: a.cacheRead, TokenCount: tokens, RPM: float64(requests) / minutes, TPM: float64(tokens) / minutes, CacheRateNumerator: a.cacheRead, CacheRateDenominator: denom, TTFT: latencyMetric(a.ttftSum, a.ttftCount, a.hist["ttft"]), Duration: latencyMetric(a.durationSum, a.durationCount, a.hist["duration"])}
 	if requests > 0 {
 		m.ErrorRate = float64(a.errors) / float64(requests)
 		m.SuccessRate = float64(a.success) / float64(requests)
@@ -1484,10 +1552,10 @@ func (r *channelMonitorV2Repository) loadIgnoredErrorCounts(
 	if len(cfg.IgnoredErrorCategories) == 0 {
 		return byBucket, 0, nil
 	}
-	where, args, bucketSeconds := channelMonitorV2WhereWithRollup(filter, cfg, "e")
+	where, args, sourceSeconds := channelMonitorV2WhereWithRollup(filter, cfg, "e", channelMonitorV2FamilyError)
 	bucketExpr := "e.bucket_start"
 	groupBy := "e.bucket_start, e.platform, e.model"
-	if filter.Bucket > 0 && bucketSeconds == 0 {
+	if filter.Bucket > 0 && sourceSeconds != int(filter.Bucket.Seconds()) {
 		args = append([]any{fmt.Sprintf("%d seconds", int(filter.Bucket.Seconds()))}, args...)
 		where = shiftSQLPlaceholders(where, 1)
 		bucketExpr = channelMonitorV2DateBinExpr("e.bucket_start")
@@ -1535,7 +1603,7 @@ func (r *channelMonitorV2Repository) loadIgnoredErrorCountsByPlatformModel(
 	if len(cfg.IgnoredErrorCategories) == 0 {
 		return byPM, 0, nil
 	}
-	where, args, _ := channelMonitorV2WhereWithRollup(filter, cfg, "e")
+	where, args, _ := channelMonitorV2WhereWithRollup(filter, cfg, "e", channelMonitorV2FamilyError)
 	args = append(args, pq.Array(cfg.IgnoredErrorCategories), service.ChannelMonitorV2TaxonomyVersion)
 	catIdx := len(args) - 1
 	taxIdx := len(args)
@@ -1580,10 +1648,10 @@ func (r *channelMonitorV2Repository) loadIgnoredErrorCountsByMatrixKey(
 	if len(cfg.IgnoredErrorCategories) == 0 {
 		return byDimBucket, byDim, nil
 	}
-	where, args, bucketSeconds := channelMonitorV2WhereWithRollup(filter, cfg, "e")
+	where, args, sourceSeconds := channelMonitorV2WhereWithRollup(filter, cfg, "e", channelMonitorV2FamilyError)
 	bucketExpr := "e.bucket_start"
 	groupSQL := "e.bucket_start, e.platform, e.group_id, e.model"
-	if filter.Bucket > 0 && bucketSeconds == 0 {
+	if filter.Bucket > 0 && sourceSeconds != int(filter.Bucket.Seconds()) {
 		args = append([]any{fmt.Sprintf("%d seconds", int(filter.Bucket.Seconds()))}, args...)
 		where = shiftSQLPlaceholders(where, 1)
 		bucketExpr = channelMonitorV2DateBinExpr("e.bucket_start")

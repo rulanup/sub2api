@@ -122,16 +122,38 @@ func TestChannelMonitorV2ParseFilterDefaultsAndBuckets(t *testing.T) {
 	filter, err := svc.ParseFilter("", []string{"openai", "openai", ""}, []string{"gpt-5"}, []int64{2, 1, 2, 0})
 	require.NoError(t, err)
 	require.Equal(t, "90m", filter.Range)
-	require.Equal(t, 5*time.Minute, filter.Bucket)
+	require.Equal(t, time.Minute, filter.Bucket)
 	require.Equal(t, []string{"openai"}, filter.Platforms)
 	require.Equal(t, []int64{1, 2}, filter.GroupIDs)
 	require.Equal(t, 90*time.Minute, filter.End.Sub(filter.Start))
 
 	filter, err = svc.ParseFilter("30d", nil, nil, nil)
 	require.NoError(t, err)
-	require.Equal(t, 24*time.Hour, filter.Bucket)
+	require.Equal(t, 8*time.Hour, filter.Bucket)
 	_, err = svc.ParseFilter("15d", nil, nil, nil)
 	require.ErrorIs(t, err, ErrChannelMonitorV2InvalidRange)
+}
+
+func TestChannelMonitorV2ParseFilterAlignsEveryRangeToWholeBuckets(t *testing.T) {
+	svc := &ChannelMonitorV2Service{now: func() time.Time { return time.Date(2026, 8, 1, 12, 0, 37, 0, time.UTC) }}
+	cases := []struct {
+		rangeValue string
+		bucket     time.Duration
+		bars       int
+	}{
+		{"90m", time.Minute, 90},
+		{"24h", 15 * time.Minute, 96},
+		{"7d", 2 * time.Hour, 84},
+		{"30d", 8 * time.Hour, 90},
+	}
+	for _, tc := range cases {
+		filter, err := svc.ParseFilter(tc.rangeValue, nil, nil, nil)
+		require.NoError(t, err, tc.rangeValue)
+		require.Equal(t, tc.bucket, filter.Bucket, tc.rangeValue)
+		require.True(t, filter.Start.Equal(filter.Start.Truncate(tc.bucket)), tc.rangeValue)
+		require.True(t, filter.End.Equal(filter.End.Truncate(tc.bucket)), tc.rangeValue)
+		require.Equal(t, tc.bars, int(filter.End.Sub(filter.Start)/tc.bucket), tc.rangeValue)
+	}
 }
 
 func TestParseChannelMonitorV2GroupBy(t *testing.T) {
@@ -547,7 +569,7 @@ func TestSnapshotRedactsPublicConfigPolicyFields(t *testing.T) {
 func TestRedactChannelMonitorV2MetricKeepsRates(t *testing.T) {
 	p50 := int64(100)
 	m := ChannelMonitorV2Metric{
-		SuccessRequests: 90, ErrorRequests: 10, RequestCount: 100,
+		SuccessRequests: 90, ErrorRequests: 10, RequestCount: 100, HasTraffic: true,
 		InputTokens: 1, OutputTokens: 2, CacheCreationTokens: 3, CacheReadTokens: 4,
 		TokenCount: 10, RPM: 12, TPM: 34, ErrorRate: 0.1, SuccessRate: 0.9,
 		CacheRate: 0.5, CacheRateNumerator: 4, CacheRateDenominator: 8,
@@ -557,6 +579,7 @@ func TestRedactChannelMonitorV2MetricKeepsRates(t *testing.T) {
 	m.UpstreamAffectedRequests = &upstream
 	redactChannelMonitorV2Metric(&m, false)
 	require.Zero(t, m.RequestCount)
+	require.True(t, m.HasTraffic, "traffic presence must survive privacy redaction")
 	require.Zero(t, m.ErrorRequests)
 	require.Zero(t, m.TokenCount)
 	require.Zero(t, m.CacheRateNumerator)

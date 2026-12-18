@@ -37,6 +37,8 @@ export interface MonitorMetric {
   success_requests: number
   error_requests: number
   request_count: number
+  /** Survives privacy redaction of the volume counters above. */
+  has_traffic?: boolean
   token_count: number
   rpm: number
   tpm: number

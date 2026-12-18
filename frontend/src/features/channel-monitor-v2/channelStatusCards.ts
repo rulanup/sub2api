@@ -85,14 +85,29 @@ export function formatAvailability(value?: number | null): string | null {
 }
 
 /**
+ * Whether a metric row carries traffic.
+ *
+ * The API hides absolute volume from ordinary viewers (request_count/rpm/tpm
+ * become 0), so has_traffic is the authoritative flag. Older payloads fall
+ * back to the volume counters.
+ */
+export function metricHasTraffic(metrics?: MonitorMetric | null): boolean {
+  if (!metrics) return false
+  if (typeof metrics.has_traffic === 'boolean') return metrics.has_traffic
+  return (
+    (metrics.request_count || 0) > 0 ||
+    (metrics.rpm || 0) > 0 ||
+    (metrics.tpm || 0) > 0
+  )
+}
+
+/**
  * Success rate text of a channel or bucket.
  * Mirrors the pulse matrix: without traffic there is nothing to show.
  */
 export function successRateText(metrics: MonitorMetric): string {
   if (!metrics) return '-'
-  const noCount = metrics.request_count <= 0
-  const noThroughput = (metrics.rpm || 0) <= 0 && (metrics.tpm || 0) <= 0
-  if (noCount && noThroughput) return '-'
+  if (!metricHasTraffic(metrics)) return '-'
   return formatMonitorSuccessRateFromError(metrics.error_rate)
 }
 
@@ -102,38 +117,54 @@ export function blindTokenText(metrics: MonitorMetric): string {
 }
 
 /**
+ * Classify a traffic-bearing bucket/row.
+ *
+ * The backend only scores health once minimum_sample is reached. Sparse
+ * buckets still carry a real traffic signal, so fall back to the configured
+ * error-rate / TTFT thresholds instead of painting them as idle.
+ */
+function classifyTrafficHealth(
+  health: MonitorMatrixBucket['health'] | MonitorMatrixRow['health'] | undefined,
+  metrics: MonitorMetric,
+): ChannelStatusState {
+  switch (health?.overall) {
+    case 'critical':
+      return 'critical'
+    case 'warning':
+      return 'degraded'
+    case 'healthy':
+      return 'healthy'
+  }
+  const thresholds = health?.thresholds
+  if (thresholds) {
+    const errorRate = metrics.error_rate || 0
+    if (errorRate >= thresholds.critical_error_rate) return 'critical'
+    if (errorRate >= thresholds.warning_error_rate) return 'degraded'
+    const ttftP50 = metrics.ttft?.p50_ms
+    if (ttftP50 != null) {
+      if (thresholds.critical_ttft_ms > 0 && ttftP50 >= thresholds.critical_ttft_ms) return 'critical'
+      if (thresholds.warning_ttft_ms > 0 && ttftP50 >= thresholds.warning_ttft_ms) return 'degraded'
+    }
+  }
+  // Traffic without a scored signal is still healthy, never "no traffic".
+  return 'healthy'
+}
+
+/**
  * State of one time bucket.
  *
  * A bucket without traffic is "no traffic" even when the backend still
  * reports a coarse health band.
  */
 export function bucketState(bucket: MonitorMatrixBucket): ChannelStatusState {
-  if (!bucket || !bucket.metrics || bucket.metrics.request_count <= 0) return 'no_traffic'
-  switch (bucket.health?.overall) {
-    case 'critical':
-      return 'critical'
-    case 'warning':
-      return 'degraded'
-    case 'healthy':
-      return 'healthy'
-    default:
-      return 'unknown'
-  }
+  if (!bucket || !bucket.metrics || !metricHasTraffic(bucket.metrics)) return 'no_traffic'
+  return classifyTrafficHealth(bucket.health, bucket.metrics)
 }
 
 /** State of a channel row. Idle channels are "unknown" (grey dot). */
 export function channelState(row: MonitorMatrixRow): ChannelStatusState {
-  if (!row || !row.metrics || row.metrics.request_count <= 0) return 'unknown'
-  switch (row.health?.overall) {
-    case 'critical':
-      return 'critical'
-    case 'warning':
-      return 'degraded'
-    case 'healthy':
-      return 'healthy'
-    default:
-      return 'unknown'
-  }
+  if (!row || !row.metrics || !metricHasTraffic(row.metrics)) return 'unknown'
+  return classifyTrafficHealth(row.health, row.metrics)
 }
 
 /**

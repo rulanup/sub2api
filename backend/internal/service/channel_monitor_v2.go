@@ -98,9 +98,12 @@ type ChannelMonitorV2Filter struct {
 }
 
 type ChannelMonitorV2Metric struct {
-	SuccessRequests     int64   `json:"success_requests"`
-	ErrorRequests       int64   `json:"error_requests"`
-	RequestCount        int64   `json:"request_count"`
+	SuccessRequests int64 `json:"success_requests"`
+	ErrorRequests   int64 `json:"error_requests"`
+	RequestCount    int64 `json:"request_count"`
+	// HasTraffic survives privacy redaction of the absolute counters above so
+	// the UI can tell an idle bucket from a bucket whose volume was hidden.
+	HasTraffic          bool    `json:"has_traffic"`
 	InputTokens         int64   `json:"input_tokens"`
 	OutputTokens        int64   `json:"output_tokens"`
 	CacheCreationTokens int64   `json:"cache_creation_tokens"`
@@ -462,18 +465,22 @@ func (s *ChannelMonitorV2Service) ParseFilter(rangeValue string, platforms, mode
 	var window, bucket time.Duration
 	switch strings.TrimSpace(rangeValue) {
 	case "", "90m":
-		rangeValue, window, bucket = "90m", 90*time.Minute, 5*time.Minute
+		// 90 bars, one per minute.
+		rangeValue, window, bucket = "90m", 90*time.Minute, time.Minute
 	case "24h":
-		window, bucket = 24*time.Hour, time.Hour
+		// 96 bars, one per 15 minutes.
+		window, bucket = 24*time.Hour, 15*time.Minute
 	case "7d":
-		window, bucket = 7*24*time.Hour, 12*time.Hour
+		// 84 bars, one per 2 hours.
+		window, bucket = 7*24*time.Hour, 2*time.Hour
 	case "30d":
-		window, bucket = 30*24*time.Hour, 24*time.Hour
+		// 90 bars, one per 8 hours.
+		window, bucket = 30*24*time.Hour, 8*time.Hour
 	default:
 		return ChannelMonitorV2Filter{}, fmt.Errorf("%w: %s", ErrChannelMonitorV2InvalidRange, rangeValue)
 	}
 	start, end := now.Add(-window), now
-	if bucket > time.Minute {
+	if bucket >= time.Minute {
 		// Align display windows to a fixed number of whole buckets. The trailing
 		// bucket may point slightly into the future; SQL simply has no future rows,
 		// while the current partial bucket can still be shown and recomputed often.
