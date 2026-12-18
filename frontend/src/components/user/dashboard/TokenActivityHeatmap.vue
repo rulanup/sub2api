@@ -105,7 +105,7 @@
                 :key="cell.key"
                 type="button"
                 class="heatmap-cell rounded-sm"
-                :class="cell.pad ? 'heatmap-cell--pad' : levelClass(cell.level)"
+                :class="cell.pad ? 'heatmap-cell--pad' : cell.state === 'future' ? 'heatmap-cell--future' : cell.state === 'cleared' ? 'heatmap-cell--cleared' : levelClass(cell.level)"
                 :disabled="cell.pad"
                 :aria-label="cell.label"
                 @mouseenter="onEnter(cell, $event)"
@@ -324,14 +324,16 @@ async function load() {
   errorMessage.value = ''
   try {
     const w = windowRange.value
-    const resp = await usageAPI.getTokenActivity(
-      {
-        start_time: w.start.toISOString(),
-        end_time: w.end.toISOString(),
-        granularity: granularity.value,
-      },
-      props.admin,
-    )
+    const params: { start_time: string; end_time: string; granularity: string; slots?: number } = {
+      start_time: w.start.toISOString(),
+      end_time: w.end.toISOString(),
+      granularity: granularity.value,
+    }
+    // A custom window defaults to the classic 371-slot grid (53 weeks x 7 days).
+    if (granularity.value === 'auto' && range.value === 'custom') {
+      params.slots = 371
+    }
+    const resp = await usageAPI.getTokenActivity(params, props.admin)
     if (id !== seq) return
     activity.value = resp
   } catch (error) {
@@ -361,12 +363,15 @@ function metricValue(bucket: TokenActivityBucket, m: Metric): number {
   }
 }
 
+type CellState = 'data' | 'zero' | 'future' | 'cleared'
+
 interface HeatCell {
   key: string
   level: number
   label: string
   bucket: TokenActivityBucket | null
   pad?: boolean
+  state?: CellState
 }
 
 interface GridModel {
@@ -392,17 +397,29 @@ const grid = computed<GridModel | null>(() => {
   let max = 0
   for (const bucket of resp.buckets) max = Math.max(max, metricValue(bucket, metric.value))
 
+  // Log-normalised ramp: a single extreme peak must not flatten every other
+  // cell to the same colour.
   const levelOf = (value: number) => {
     if (value <= 0 || max <= 0) return 0
-    return Math.min(5, Math.max(1, Math.ceil((value / max) * 5)))
+    const ratio = Math.log1p(value) / Math.log1p(max)
+    return Math.min(5, Math.max(1, Math.ceil(ratio * 5)))
   }
+
+  // Usage rows older than the retention window have been pruned; distinguish
+  // them from a genuine zero so the grid never lies about missing history.
+  const retentionCutoff = Date.now() - 90 * DAY
+  const nowMs = Date.now()
 
   const makeCell = (index: number): HeatCell => {
     const bucket = byIndex.get(index) || null
     const value = bucket ? metricValue(bucket, metric.value) : 0
     const at = new Date(start.getTime() + index * resp.bucket_seconds * 1000)
     const label = `${at.getFullYear()}-${pad2(at.getMonth() + 1)}-${pad2(at.getDate())} ${pad2(at.getHours())}:${pad2(at.getMinutes())}`
-    return { key: `c-${index}`, level: levelOf(value), label, bucket }
+    let state: CellState = 'zero'
+    if (bucket) state = 'data'
+    else if (at.getTime() > nowMs) state = 'future'
+    else if (at.getTime() < retentionCutoff) state = 'cleared'
+    return { key: `c-${index}`, level: levelOf(value), label, bucket, state }
   }
 
   // Single-day layout: columns are hours, rows are sub-hour slots.
@@ -444,25 +461,38 @@ const grid = computed<GridModel | null>(() => {
     }
   }
 
-  // Month / year / custom layout: 7 rows, one column per week.
-  const cols = Math.max(1, Math.ceil(slots / 7))
+  // Month / year / custom layout: 7 rows (Mon..Sun), one column per week,
+  // aligned to the weekday of the first slot so every date lands on its own
+  // weekday row (GitHub contribution-graph layout).
+  const firstWeekday = (start.getDay() + 6) % 7
+  const total = firstWeekday + slots
+  const cols = Math.max(1, Math.ceil(total / 7))
   const cells: HeatCell[] = []
   for (let r = 0; r < 7; r++) {
     for (let c = 0; c < cols; c++) {
-      const index = c * 7 + r
-      if (index >= slots) {
+      const index = c * 7 + r - firstWeekday
+      if (index < 0 || index >= slots) {
         cells.push({ key: `pad-${r}-${c}`, level: 0, label: '', bucket: null, pad: true })
       } else {
         cells.push(makeCell(index))
       }
     }
   }
+  // Month captions: show a label on the first column of each month.
+  let lastMonth = -1
+  const colLabels = Array.from({ length: cols }, (_, c) => {
+    const at = new Date(start.getTime() + (c * 7 - firstWeekday) * DAY)
+    const month = at.getMonth()
+    if (month === lastMonth) return ''
+    lastMonth = month
+    return String(month + 1)
+  })
   return {
     rows: 7,
     cols,
     cells,
     rowLabels: ['一', '二', '三', '四', '五', '六', '日'],
-    colLabels: Array.from({ length: cols }, () => ''),
+    colLabels,
   }
 })
 
@@ -562,10 +592,18 @@ onBeforeUnmount(() => {
   padding: 0;
   cursor: pointer;
 }
-.heatmap-cell--pad {
+.heatmap-cell--pad,
+.heatmap-cell--future {
   background: transparent;
   cursor: default;
   pointer-events: none;
+}
+.heatmap-cell--cleared {
+  background: #f3f4f6;
+  opacity: 0.55;
+}
+:global(.dark) .heatmap-cell--cleared {
+  background: #1f2937;
 }
 .heatmap-cell:hover,
 .heatmap-cell:focus-visible {

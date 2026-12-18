@@ -45,7 +45,7 @@ func resolveTokenActivityBucketSeconds(granularity string, span time.Duration) i
 	switch {
 	case span <= 2*24*time.Hour:
 		return 300
-	case span <= 31*24*time.Hour:
+	case span <= 14*24*time.Hour:
 		return 3600
 	default:
 		return 86400
