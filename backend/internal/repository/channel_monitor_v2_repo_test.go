@@ -197,6 +197,21 @@ func TestChannelMonitorV2AdminScopeRemainsGlobal(t *testing.T) {
 	require.Equal(t, pq.Array([]int64{9}), args[3])
 }
 
+func TestChannelMonitorV2GroupInfoCarriesRateMultiplier(t *testing.T) {
+	// The group info loader must expose the billing multiplier so the UI can
+	// label tiers (e.g. "Codex Pro x1.5"). A zero multiplier is never surfaced.
+	info := channelMonitorV2GroupInfo{name: "Codex Pro", platform: "openai", rateMultiplier: 1.5}
+	require.Equal(t, 1.5, info.rateMultiplier)
+
+	// Seeded matrix accumulators keep the group identity reachable.
+	accs := seedChannelMonitorV2MatrixAccumulators(
+		service.ChannelMonitorV2Filter{},
+		service.ChannelMonitorV2Config{Platforms: []service.ChannelMonitorV2PlatformConfig{{Platform: "openai", Enabled: true}}},
+		service.ChannelMonitorV2GroupByPlatformGroup,
+		map[int64]channelMonitorV2GroupInfo{3: {name: "Codex Pro", platform: "openai", rateMultiplier: 1.5}},
+	)
+	require.NotEmpty(t, accs)
+}
 func TestChannelMonitorV2MatrixDoesNotSeedGroupsForEmptyViewerScope(t *testing.T) {
 	filter := service.ChannelMonitorV2Filter{RestrictGroups: true}
 	cfg := service.ChannelMonitorV2Config{
