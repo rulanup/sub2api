@@ -15,6 +15,7 @@
         >
           {{ rangeText }}
         </span>
+        <slot name="header-extra" />
       </div>
       <div class="flex flex-wrap items-center gap-3 text-xs text-gray-500 dark:text-gray-400">
         <span class="inline-flex items-center gap-1.5">
