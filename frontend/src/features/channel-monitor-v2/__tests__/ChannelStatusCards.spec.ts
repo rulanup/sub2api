@@ -6,7 +6,7 @@ const i18nT = (key: string, params?: Record<string, unknown>) => {
     'channelMonitorV2.cards.noData': '无数据',
     'channelMonitorV2.cards.availabilityValue': '可用率 {value}',
     'channelMonitorV2.cards.successRateValue': '成功率 {value}',
-    'channelMonitorV2.cards.blindTokenValue': '盲 Token {value}',
+    'channelMonitorV2.cards.blindTokenValue': '首 Token {value}',
     'channelMonitorV2.cards.close': '关闭',
     'channelMonitorV2.cards.stateHealthy': '正常',
     'channelMonitorV2.cards.stateDegraded': '性能下降',
@@ -18,10 +18,13 @@ const i18nT = (key: string, params?: Record<string, unknown>) => {
     'channelMonitorV2.cards.descriptionCritical': '网关或上游服务暂时不可用',
     'channelMonitorV2.cards.descriptionNoTraffic': '该时段没有请求流量',
     'channelMonitorV2.cards.descriptionUnknown': '样本不足，暂时无法判定健康状态',
-    'channelMonitorV2.cards.detailBlindToken': '盲 Token 中位数',
+    'channelMonitorV2.cards.detailBlindToken': '首 Token 中位数',
     'channelMonitorV2.cards.detailSuccessRate': '成功率',
     'channelMonitorV2.cards.detailErrorRate': '错误率',
     'channelMonitorV2.cards.detailChannel': '渠道',
+    'channelMonitorV2.cards.componentCount': '{count} 个组件',
+    'channelMonitorV2.cards.cacheRate24hValue': '近 24 小时平均缓存率 {value}',
+    'channelMonitorV2.cards.cacheRate24hUnknown': '近 24 小时平均缓存率 —',
     'channelMonitorV2.empty.description': '调整时间范围或筛选条件',
     'channelMonitorV2.bucket.minutes': '{count} 分钟粒度',
     'channelMonitorV2.bucket.hours': '{count} 小时粒度',
@@ -159,7 +162,7 @@ describe('ChannelStatusCards', () => {
     expect(wrapper.text()).not.toContain('92.0%')
   })
 
-  it('renders one pulse cell per bucket and opens the interval detail dialog', async () => {
+  it('renders one pulse cell per bucket and shows a floating tooltip on hover', async () => {
     const wrapper = mount(ChannelStatusCards, {
       props: {
         rows: [
@@ -180,14 +183,16 @@ describe('ChannelStatusCards', () => {
     const cells = wrapper.findAll('.pulse-cell')
     expect(cells).toHaveLength(3)
 
-    await cells[2].trigger('click')
-    const dialog = document.body.querySelector('[role="dialog"]')
-    expect(dialog).not.toBeNull()
-    expect(dialog!.textContent).toContain('服务异常')
-    expect(dialog!.textContent).toContain('Codex Pro')
+    await cells[2].trigger('mouseenter')
+    const tooltip = wrapper.find('[data-testid="bucket-tooltip"]')
+    expect(tooltip.exists()).toBe(true)
+    expect(tooltip.text()).toContain('服务异常')
+    expect(tooltip.text()).toContain('Codex Pro')
+    // No blocking modal dialog: hovering never opens a dialog.
+    expect(document.body.querySelector('[role="dialog"]')).toBeNull()
   })
 
-  it('reports the degraded interval as a performance drop', async () => {
+  it('reports the degraded interval as a performance drop in the tooltip', async () => {
     const wrapper = mount(ChannelStatusCards, {
       props: {
         rows: [row({ buckets: [bucket('2026-09-01T10:00:00Z', 60, 'warning')] })],
@@ -197,11 +202,15 @@ describe('ChannelStatusCards', () => {
       global: { stubs: { Icon: true } },
     })
 
-    await wrapper.findAll('.pulse-cell')[0].trigger('click')
-    const dialog = document.body.querySelector('[role="dialog"]')
-    expect(dialog).not.toBeNull()
-    expect(dialog!.textContent).toContain('性能下降')
-    expect(dialog!.textContent).toContain('盲 Token 等待时间超过了设定值')
+    await wrapper.findAll('.pulse-cell')[0].trigger('mouseenter')
+    const tooltip = wrapper.find('[data-testid="bucket-tooltip"]')
+    expect(tooltip.exists()).toBe(true)
+    expect(tooltip.text()).toContain('性能下降')
+    expect(tooltip.text()).toContain('首 Token 中位数')
+
+    // Leaving the cell hides the tooltip again.
+    await wrapper.findAll('.pulse-cell')[0].trigger('mouseleave')
+    expect(wrapper.find('[data-testid="bucket-tooltip"]').exists()).toBe(false)
   })
 
   it('keeps channels of different platforms in separate cards', () => {
@@ -269,6 +278,33 @@ describe('ChannelStatusCards', () => {
     const header = wrapper.find('[data-testid="platform-availability-openai"]')
     expect(header.exists()).toBe(true)
     expect(header.text()).toContain('62.5%')
+  })
+
+  it('shows the average cache rate of the last 24 hours per channel', () => {
+    const wrapper = mount(ChannelStatusCards, {
+      props: {
+        rows: [row()],
+        rows24h: [row({ metrics: metrics(100, { cache_rate: 0.9218 }) })],
+      },
+      attachTo: document.body,
+      global: { stubs: { Icon: true } },
+    })
+
+    const cache = wrapper.find('[data-testid="cache24h-openai:7:"]')
+    expect(cache.exists()).toBe(true)
+    expect(cache.text()).toContain('92.2%')
+  })
+
+  it('keeps the 24h cache column empty when no 24h rows were supplied', () => {
+    const wrapper = mount(ChannelStatusCards, {
+      props: { rows: [row()] },
+      attachTo: document.body,
+      global: { stubs: { Icon: true } },
+    })
+
+    const cache = wrapper.find('[data-testid="cache24h-openai:7:"]')
+    expect(cache.exists()).toBe(true)
+    expect(cache.text()).toContain('—')
   })
 })
 

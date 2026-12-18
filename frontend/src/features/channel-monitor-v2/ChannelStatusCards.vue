@@ -3,22 +3,38 @@
     class="card flex min-h-[360px] flex-col overflow-visible p-6 dark:!bg-dark-800"
     data-testid="channel-status-cards"
   >
-    <div class="card-header mb-4 flex shrink-0 flex-wrap items-start justify-between gap-3 !border-0 !p-0">
-      <div class="min-w-0">
-        <h2 class="flex items-center gap-2 text-sm font-bold text-gray-900 dark:text-white">
-          <span class="inline-flex h-4 w-4 text-primary-500" aria-hidden="true">
-            <Icon name="grid" size="sm" />
-          </span>
+    <header class="mb-4 flex flex-wrap items-center justify-between gap-3">
+      <div class="flex min-w-0 flex-wrap items-center gap-3">
+        <h2 class="text-sm font-bold text-gray-900 dark:text-white">
           {{ t('channelMonitorV2.cards.title') }}
         </h2>
-        <p class="mt-0.5 text-xs text-gray-500 dark:text-dark-400">
-          {{ t('channelMonitorV2.cards.description') }}
-        </p>
+        <span
+          v-if="rangeText"
+          class="text-xs tabular-nums text-gray-500 dark:text-gray-400"
+          data-testid="cards-range"
+        >
+          {{ rangeText }}
+        </span>
       </div>
-      <div class="flex w-full min-w-0 flex-wrap items-center justify-end gap-2 text-xs text-gray-500 dark:text-dark-400 sm:w-auto">
-        <span v-if="bucketLabel" class="badge badge-gray shrink-0">{{ bucketLabel }}</span>
+      <div class="flex flex-wrap items-center gap-3 text-xs text-gray-500 dark:text-gray-400">
+        <span class="inline-flex items-center gap-1.5">
+          <i class="status-icon status-icon--healthy" aria-hidden="true"></i>
+          {{ t('channelMonitorV2.cards.stateHealthy') }}
+        </span>
+        <span class="inline-flex items-center gap-1.5">
+          <i class="status-icon status-icon--degraded" aria-hidden="true"></i>
+          {{ t('channelMonitorV2.cards.stateDegraded') }}
+        </span>
+        <span class="inline-flex items-center gap-1.5">
+          <i class="status-icon status-icon--critical" aria-hidden="true"></i>
+          {{ t('channelMonitorV2.cards.stateCritical') }}
+        </span>
+        <span class="inline-flex items-center gap-1.5">
+          <i class="status-icon status-icon--no_traffic" aria-hidden="true"></i>
+          {{ t('channelMonitorV2.cards.stateNoTraffic') }}
+        </span>
       </div>
-    </div>
+    </header>
 
     <div class="card-body min-h-0 flex-1 !p-0">
       <div v-if="cards.length" class="grid grid-cols-1 gap-3 xl:grid-cols-2">
@@ -29,10 +45,31 @@
           :data-testid="'platform-card-' + card.platform"
           :data-platform="card.platform"
         >
-          <header class="mb-3 flex items-center justify-between gap-3 border-b border-gray-100 pb-2 dark:border-dark-700">
-            <h3 class="flex min-w-0 items-center gap-2 text-sm font-semibold text-gray-900 dark:text-white">
-              <span class="truncate">{{ card.label }}</span>
-            </h3>
+          <header class="mb-3 flex items-center justify-between gap-3">
+            <button
+              type="button"
+              class="flex min-w-0 items-center gap-1.5 text-left"
+              :aria-expanded="!collapsed.has(card.platform)"
+              @click="togglePlatform(card.platform)"
+            >
+              <span class="truncate text-sm font-semibold text-gray-900 dark:text-white">{{ card.label }}</span>
+              <span class="shrink-0 text-xs font-normal text-gray-400 dark:text-gray-500">
+                {{ t('channelMonitorV2.cards.componentCount', { count: card.channels.length }) }}
+              </span>
+              <svg
+                class="h-3.5 w-3.5 shrink-0 text-gray-400 transition-transform"
+                :class="collapsed.has(card.platform) ? '-rotate-90' : ''"
+                viewBox="0 0 12 12"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.6"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M3 4.5L6 7.5L9 4.5" />
+              </svg>
+            </button>
             <span
               class="shrink-0 text-xs font-medium tabular-nums text-gray-600 dark:text-gray-300"
               :data-testid="'platform-availability-' + card.platform"
@@ -41,7 +78,7 @@
             </span>
           </header>
 
-          <ul class="space-y-3">
+          <ul v-if="!collapsed.has(card.platform)" class="space-y-3">
             <li
               v-for="channel in card.channels"
               :key="channel.key"
@@ -49,26 +86,27 @@
               :data-testid="'channel-row-' + channel.key"
             >
               <div class="flex flex-wrap items-center gap-x-2 gap-y-1">
-                <span :class="['status-dot', channel.dotClass]" aria-hidden="true"></span>
+                <i
+                  :class="['status-icon', 'status-icon--' + channel.state]"
+                  :data-testid="'state-' + channel.key"
+                  aria-hidden="true"
+                ></i>
                 <strong class="truncate text-xs font-semibold text-gray-800 dark:text-gray-100">
                   {{ channel.name }}
                 </strong>
                 <span
                   v-if="channel.multiplier"
-                  class="badge badge-primary shrink-0 !px-1.5 !py-0 text-xs"
+                  class="shrink-0 text-xs font-medium text-gray-500 dark:text-gray-400"
                   :data-testid="'multiplier-' + channel.key"
                 >
                   {{ channel.multiplier }}
                 </span>
                 <span class="ml-auto flex shrink-0 items-center gap-3 text-xs tabular-nums text-gray-600 dark:text-gray-300">
                   <span :data-testid="'availability-' + channel.key">
-                    {{ channel.availabilityText ?? t('channelMonitorV2.cards.noData') }}
+                    {{ availabilityLabel(channel) }}
                   </span>
-                  <span class="text-gray-400 dark:text-dark-400" :data-testid="'success-' + channel.key">
-                    {{ t('channelMonitorV2.cards.successRateValue', { value: channel.successRateText }) }}
-                  </span>
-                  <span class="text-gray-400 dark:text-dark-400" :data-testid="'ttft-' + channel.key">
-                    {{ t('channelMonitorV2.cards.blindTokenValue', { value: channel.ttftText }) }}
+                  <span :data-testid="'cache24h-' + channel.key">
+                    {{ cacheRateLabel(channel) }}
                   </span>
                 </span>
               </div>
@@ -82,15 +120,15 @@
                   v-for="bucket in channel.buckets"
                   :key="bucket.bucket_start"
                   type="button"
-                  class="pulse-cell relative rounded-sm border-0 p-0 outline-offset-1"
-                  :class="bucketClass(bucket)"
-                  :aria-label="bucketLabelText(bucket)"
-                  :title="bucketLabelText(bucket)"
+                  class="pulse-cell relative rounded-sm border-0 p-0"
+                  :class="'pulse-cell--' + bucketState(bucket)"
+                  :aria-label="bucketLabelText(channel, bucket)"
                   :data-testid="'bucket-' + channel.key + '-' + bucket.bucket_start"
-                  @click="openBucket(channel, bucket)"
-                  @mouseenter="openBucket(channel, bucket)"
-                >
-                </button>
+                  @mouseenter="showTooltip($event, channel, bucket)"
+                  @focus="showTooltip($event, channel, bucket)"
+                  @mouseleave="hideTooltip"
+                  @blur="hideTooltip"
+                ></button>
               </div>
               <div
                 v-else
@@ -108,85 +146,45 @@
           :description="t('channelMonitorV2.empty.description')"
         />
       </div>
-
-      <div class="mt-4 flex flex-wrap gap-4 text-xs text-gray-500 dark:text-dark-400">
-        <span class="inline-flex items-center gap-1.5"><i class="status-dot health-score10"></i>{{ t('channelMonitorV2.cards.stateHealthy') }}</span>
-        <span class="inline-flex items-center gap-1.5"><i class="status-dot health-score6"></i>{{ t('channelMonitorV2.cards.stateDegraded') }}</span>
-        <span class="inline-flex items-center gap-1.5"><i class="status-dot health-score2"></i>{{ t('channelMonitorV2.cards.stateCritical') }}</span>
-        <span class="inline-flex items-center gap-1.5"><i class="status-dot health-unknown"></i>{{ t('channelMonitorV2.cards.stateNoTraffic') }}</span>
-      </div>
     </div>
 
-    <Teleport to="body">
-      <div
-        v-if="detail"
-        class="modal-overlay"
-        role="dialog"
-        aria-modal="true"
-        :aria-labelledby="detailTitleId"
-        @click.self="closeDetail"
-      >
-        <div class="modal-content max-w-md" @click.stop @keydown.esc="closeDetail">
-          <div class="modal-header">
-            <h3 :id="detailTitleId" class="modal-title text-sm">
-              {{ detail.channelName }}
-            </h3>
-            <button
-              type="button"
-              class="-mr-2 rounded-md p-2 text-gray-400 transition-colors duration-150 hover:bg-gray-100 hover:text-gray-600 focus:outline-none dark:hover:bg-dark-700 dark:hover:text-gray-300"
-              :aria-label="t('channelMonitorV2.cards.close')"
-              @click="closeDetail"
-            >
-              <Icon name="x" size="md" />
-            </button>
-          </div>
-          <div class="modal-body space-y-3 p-4 text-xs sm:p-5">
-            <div class="flex flex-wrap items-center justify-between gap-2">
-              <span class="badge" :class="stateBadgeClass(detail.state)">
-                {{ stateLabel(detail.state) }}
-              </span>
-              <span class="tabular-nums text-gray-500 dark:text-dark-400">
-                {{ detail.range }}
-              </span>
-            </div>
-            <p class="text-xs leading-relaxed text-gray-600 dark:text-gray-300">
-              {{ detail.description }}
-            </p>
-            <dl class="grid grid-cols-2 gap-x-4 gap-y-2">
-              <div class="flex flex-col">
-                <dt class="text-xs text-gray-400 dark:text-dark-400">{{ t('channelMonitorV2.cards.detailBlindToken') }}</dt>
-                <dd class="tabular-nums text-gray-700 dark:text-gray-200" data-testid="detail-ttft">{{ detail.ttftText }}</dd>
-              </div>
-              <div class="flex flex-col">
-                <dt class="text-xs text-gray-400 dark:text-dark-400">{{ t('channelMonitorV2.cards.detailSuccessRate') }}</dt>
-                <dd class="tabular-nums text-gray-700 dark:text-gray-200" data-testid="detail-success">{{ detail.successText }}</dd>
-              </div>
-              <div class="flex flex-col">
-                <dt class="text-xs text-gray-400 dark:text-dark-400">{{ t('channelMonitorV2.cards.detailErrorRate') }}</dt>
-                <dd class="tabular-nums text-gray-700 dark:text-gray-200" data-testid="detail-error">{{ detail.errorText }}</dd>
-              </div>
-              <div class="flex flex-col">
-                <dt class="text-xs text-gray-400 dark:text-dark-400">{{ t('channelMonitorV2.cards.detailChannel') }}</dt>
-                <dd class="truncate text-gray-700 dark:text-gray-200" data-testid="detail-channel">{{ detail.channelName }}</dd>
-              </div>
-            </dl>
-          </div>
-        </div>
+    <div
+      v-if="tooltip"
+      class="channel-tooltip"
+      role="tooltip"
+      :style="tooltipStyle"
+      data-testid="bucket-tooltip"
+    >
+      <p class="tabular-nums text-xs text-gray-500 dark:text-gray-400">{{ tooltip.range }}</p>
+      <div class="mt-1 flex items-center justify-between gap-4">
+        <span class="inline-flex items-center gap-1.5 text-xs font-medium text-gray-900 dark:text-white">
+          <i :class="['status-icon', 'status-icon--' + tooltip.state]" aria-hidden="true"></i>
+          {{ stateLabel(tooltip.state) }}
+        </span>
+        <span class="tabular-nums text-xs text-gray-600 dark:text-gray-300">
+          {{ t('channelMonitorV2.cards.successRateValue', { value: tooltip.successText }) }}
+        </span>
       </div>
-    </Teleport>
+      <div class="mt-1 flex items-center justify-between gap-4 text-xs text-gray-600 dark:text-gray-300">
+        <span>{{ t('channelMonitorV2.cards.detailBlindToken') }}</span>
+        <span class="tabular-nums">{{ tooltip.ttftText }}</span>
+      </div>
+      <div class="mt-2 border-t border-gray-100 pt-1 text-xs text-gray-400 dark:border-dark-700 dark:text-gray-500">
+        {{ tooltip.channelName }}
+      </div>
+    </div>
   </section>
 </template>
-
 <script setup lang="ts">
-import { useI18n } from 'vue-i18n'
 import { computed, ref } from 'vue'
+import { useI18n } from 'vue-i18n'
 import type {
+  MonitorCoverage,
   MonitorMatrixBucket,
   MonitorMatrixGroupBy,
   MonitorMatrixRow,
 } from '@/api/channelMonitorV2'
 import EmptyState from '@/components/common/EmptyState.vue'
-import Icon from '@/components/icons/Icon.vue'
 import {
   blindTokenText,
   bucketState,
@@ -195,11 +193,7 @@ import {
   type ChannelStatusChannel,
   type ChannelStatusState,
 } from '@/features/channel-monitor-v2/channelStatusCards'
-import {
-  formatMonitorPercent,
-  healthScoreClass,
-  type HealthDisplayMode,
-} from '@/features/channel-monitor-v2/monitorFormat'
+import { formatMonitorPercent, type HealthDisplayMode } from '@/features/channel-monitor-v2/monitorFormat'
 import { platformLabel } from '@/utils/platformColors'
 import '@/styles/channel-monitor-v2-health.css'
 
@@ -209,7 +203,11 @@ const props = withDefaults(
   defineProps<{
     /** Matrix rows from getMatrix(); one row per channel for group_by=platform_group. */
     rows: MonitorMatrixRow[]
-    /** Bucket granularity in seconds; drives the interval range of the detail panel. */
+    /** Rows of a separate 24h window, used for the "last 24h cache rate" column. */
+    rows24h?: MonitorMatrixRow[]
+    /** Coverage of the current window, shown as the range caption. */
+    coverage?: MonitorCoverage | null
+    /** Bucket granularity in seconds; drives the interval range of the tooltip. */
     bucketSeconds?: number
     /** Health dimension used to colour the status dots. */
     healthMode?: HealthDisplayMode
@@ -217,13 +215,26 @@ const props = withDefaults(
     groupBy?: MonitorMatrixGroupBy
   }>(),
   {
+    rows24h: () => [],
+    coverage: null,
     bucketSeconds: 0,
     healthMode: 'overall',
     groupBy: 'platform_group',
   },
 )
 
-const detailTitleId = 'channel-status-detail-title'
+/** Cache rate per group id from the 24h window. */
+const cacheRate24hByGroup = computed(() => {
+  const map = new Map<number, number>()
+  for (const row of props.rows24h || []) {
+    const groupId = row?.group_id
+    if (groupId == null) continue
+    const rate = row?.metrics?.cache_rate
+    if (rate == null || !Number.isFinite(rate)) continue
+    map.set(groupId, rate)
+  }
+  return map
+})
 
 const cards = computed(() =>
   buildPlatformCards(props.rows || [], {
@@ -231,38 +242,53 @@ const cards = computed(() =>
     includeModel:
       props.groupBy === 'platform_model' || props.groupBy === 'platform_group_model',
     platformLabel,
+    cacheRate24hByGroup: cacheRate24hByGroup.value,
   }),
 )
 
-const bucketLabel = computed(() => {
-  const seconds = props.bucketSeconds
-  if (!seconds) return ''
-  const minutes = seconds / 60
-  if (minutes < 60) return t('channelMonitorV2.bucket.minutes', { count: minutes })
-  const hours = minutes / 60
-  if (hours < 24) return t('channelMonitorV2.bucket.hours', { count: hours })
-  return t('channelMonitorV2.bucket.days', { count: hours / 24 })
+/** Platforms the user collapsed. */
+const collapsed = ref<Set<string>>(new Set())
+
+function togglePlatform(platform: string) {
+  const next = new Set(collapsed.value)
+  if (next.has(platform)) next.delete(platform)
+  else next.add(platform)
+  collapsed.value = next
+}
+
+const rangeText = computed(() => {
+  const coverage = props.coverage
+  if (!coverage) return ''
+  const start = new Date(coverage.requested_start)
+  const end = coverage.requested_end ? new Date(coverage.requested_end) : new Date(coverage.data_through)
+  if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) return ''
+  const fmt = (d: Date) => {
+    const formatter = new Intl.DateTimeFormat(locale.value || undefined, {
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false,
+    })
+    return formatter.format(d).replace(/\//g, '/')
+  }
+  return `${fmt(start)} - ${fmt(end)}`
 })
 
-/** Equal-width bucket strip; the strip scrolls horizontally when it overflows. */
+/** Equal-width bucket strip. */
 function pulseStyle(count: number) {
   return {
-    gridTemplateColumns: `repeat(${Math.max(1, count)}, minmax(6px, 1fr))`,
+    gridTemplateColumns: `repeat(${Math.max(1, count)}, minmax(4px, 1fr))`,
     gap: '2px',
     height: '14px',
   }
 }
 
-function bucketClass(bucket: MonitorMatrixBucket): string {
-  const requestCount = bucket?.metrics?.request_count || 0
-  return healthScoreClass(bucket.health, props.healthMode, requestCount)
-}
-
-function bucketLabelText(bucket: MonitorMatrixBucket): string {
-  const state = bucketState(bucket)
+function bucketLabelText(channel: ChannelStatusChannel, bucket: MonitorMatrixBucket): string {
   return [
+    channel.name,
     formatBucketRange(bucket.bucket_start),
-    stateLabel(state),
+    stateLabel(bucketState(bucket)),
     t('channelMonitorV2.cards.successRateValue', { value: successRateText(bucket.metrics) }),
     t('channelMonitorV2.cards.blindTokenValue', { value: blindTokenText(bucket.metrics) }),
   ].join(' - ')
@@ -275,11 +301,24 @@ function formatBucketRange(value: string): string {
     day: '2-digit',
     hour: '2-digit',
     minute: '2-digit',
+    hour12: false,
   })
   const startText = formatter.format(start)
   if (!props.bucketSeconds) return startText
   const end = new Date(start.getTime() + props.bucketSeconds * 1000)
   return `${startText} - ${formatter.format(end)}`
+}
+
+function availabilityLabel(channel: ChannelStatusChannel): string {
+  return channel.availabilityText == null
+    ? t('channelMonitorV2.cards.noData')
+    : t('channelMonitorV2.cards.availabilityValue', { value: channel.availabilityText })
+}
+
+function cacheRateLabel(channel: ChannelStatusChannel): string {
+  return channel.cacheRate24hText == null
+    ? t('channelMonitorV2.cards.cacheRate24hUnknown')
+    : t('channelMonitorV2.cards.cacheRate24hValue', { value: channel.cacheRate24hText })
 }
 
 function platformAvailabilityText(card: { availability: number | null }): string {
@@ -304,64 +343,47 @@ function stateLabel(state: ChannelStatusState): string {
   }
 }
 
-function stateBadgeClass(state: ChannelStatusState): string {
-  switch (state) {
-    case 'healthy':
-      return 'badge-success'
-    case 'degraded':
-      return 'badge-warning'
-    case 'critical':
-      return 'badge-danger'
-    default:
-      return 'badge-gray'
-  }
-}
-
-function stateDescription(state: ChannelStatusState): string {
-  switch (state) {
-    case 'degraded':
-      return t('channelMonitorV2.cards.descriptionDegraded')
-    case 'critical':
-      return t('channelMonitorV2.cards.descriptionCritical')
-    case 'no_traffic':
-      return t('channelMonitorV2.cards.descriptionNoTraffic')
-    case 'healthy':
-      return t('channelMonitorV2.cards.descriptionHealthy')
-    default:
-      return t('channelMonitorV2.cards.descriptionUnknown')
-  }
-}
-
-interface BucketDetail {
+interface BucketTooltip {
   channelName: string
   range: string
   state: ChannelStatusState
-  description: string
-  ttftText: string
   successText: string
-  errorText: string
+  ttftText: string
+  x: number
+  y: number
 }
 
-const detail = ref<BucketDetail | null>(null)
+const tooltip = ref<BucketTooltip | null>(null)
 
-function openBucket(channel: ChannelStatusChannel, bucket: MonitorMatrixBucket) {
+function showTooltip(event: Event, channel: ChannelStatusChannel, bucket: MonitorMatrixBucket) {
   const state = bucketState(bucket)
-  detail.value = {
+  const point = event as MouseEvent
+  tooltip.value = {
     channelName: channel.name,
     range: formatBucketRange(bucket.bucket_start),
     state,
-    description: stateDescription(state),
-    ttftText: blindTokenText(bucket.metrics),
     successText: successRateText(bucket.metrics),
-    errorText: formatMonitorPercent(bucket.metrics?.error_rate || 0),
+    ttftText: blindTokenText(bucket.metrics),
+    x: Number.isFinite(point.clientX) ? point.clientX : 0,
+    y: Number.isFinite(point.clientY) ? point.clientY : 0,
   }
 }
 
-function closeDetail() {
-  detail.value = null
+function hideTooltip() {
+  tooltip.value = null
 }
-</script>
 
+/** Keep the floating card above the hovered cell and inside the viewport. */
+const tooltipStyle = computed(() => {
+  const current = tooltip.value
+  if (!current) return {}
+  const width = 232
+  const maxLeft = typeof window !== 'undefined' ? Math.max(8, window.innerWidth - width - 8) : 0
+  const left = Math.min(Math.max(8, current.x - width / 2), maxLeft)
+  const top = Math.max(8, current.y - 124)
+  return { left: `${left}px`, top: `${top}px`, width: `${width}px` }
+})
+</script>
 <style scoped>
 .pulse-track {
   min-width: 0;
@@ -376,9 +398,59 @@ function closeDetail() {
   min-width: 0;
   cursor: pointer;
 }
+.pulse-cell--healthy { background: #22c55e; }
+.pulse-cell--degraded { background: #f59e0b; }
+.pulse-cell--critical { background: #ef4444; }
+.pulse-cell--no_traffic { background: #e5e7eb; }
+.pulse-cell--unknown { background: #d1d5db; }
+:global(.dark) .pulse-cell--no_traffic { background: #374151; }
+:global(.dark) .pulse-cell--unknown { background: #4b5563; }
 .pulse-cell:hover,
 .pulse-cell:focus-visible {
   outline: 2px solid rgb(var(--color-primary-500, 99 102 241) / 0.55);
   outline-offset: 1px;
+}
+
+.status-icon {
+  display: inline-block;
+  width: 14px;
+  height: 14px;
+  flex: none;
+  border-radius: 9999px;
+  background-repeat: no-repeat;
+  background-position: center;
+  background-size: 9px 9px;
+}
+.status-icon--healthy {
+  background-color: #16a34a;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M2.6 6.2l2.2 2.2L9.4 3.8' fill='none' stroke='%23fff' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+}
+.status-icon--degraded {
+  background-color: #f59e0b;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M6 2.6v4.2' fill='none' stroke='%23fff' stroke-width='1.8' stroke-linecap='round'/%3E%3Ccircle cx='6' cy='9.3' r='0.9' fill='%23fff'/%3E%3C/svg%3E");
+}
+.status-icon--critical {
+  background-color: #ef4444;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M6 2.6v4.2' fill='none' stroke='%23fff' stroke-width='1.8' stroke-linecap='round'/%3E%3Ccircle cx='6' cy='9.3' r='0.9' fill='%23fff'/%3E%3C/svg%3E");
+}
+.status-icon--no_traffic,
+.status-icon--unknown {
+  background-color: #9ca3af;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M2.8 6h6.4' fill='none' stroke='%23fff' stroke-width='1.8' stroke-linecap='round'/%3E%3C/svg%3E");
+}
+
+.channel-tooltip {
+  position: fixed;
+  z-index: 50;
+  border-radius: 8px;
+  border: 1px solid #e5e7eb;
+  background: #fff;
+  padding: 10px 12px;
+  box-shadow: 0 8px 24px rgb(0 0 0 / 0.12);
+  pointer-events: none;
+}
+:global(.dark) .channel-tooltip {
+  border-color: #374151;
+  background: #1f2937;
 }
 </style>

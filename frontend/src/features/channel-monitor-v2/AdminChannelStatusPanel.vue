@@ -75,6 +75,8 @@
     <ChannelStatusCards
       v-else-if="matrix"
       :rows="matrixRows"
+      :rows-24h="matrix24h?.items || []"
+      :coverage="matrix.coverage"
       :health-mode="healthMode"
       :group-by="groupBy"
       :bucket-seconds="matrix.coverage.bucket_seconds"
@@ -129,6 +131,8 @@ const groupBy = ref<MonitorMatrixGroupBy>('platform_group')
 
 const dimensions = ref<MonitorDimensions | null>(null)
 const matrix = ref<MonitorMatrixResponse | null>(null)
+// 24h window matrix, only used for the card view's "avg cache rate (24h)" column.
+const matrix24h = ref<MonitorMatrixResponse | null>(null)
 const loading = ref(false)
 const errorMessage = ref('')
 
@@ -173,6 +177,7 @@ function clearDimensionFilters() {
 async function reload() {
   if (!isV2Mode.value) {
     matrix.value = null
+    matrix24h.value = null
     return
   }
   abortController?.abort()
@@ -181,9 +186,13 @@ async function reload() {
   loading.value = true
   errorMessage.value = ''
   try {
-    const res = await api.getMatrix(filter.value, groupBy.value, true, ctrl.signal)
+    const [res, res24h] = await Promise.all([
+      api.getMatrix(filter.value, groupBy.value, true, ctrl.signal),
+      api.getMatrix({ ...filter.value, range: '24h' }, groupBy.value, true, ctrl.signal),
+    ])
     if (ctrl.signal.aborted || abortController !== ctrl) return
     matrix.value = res
+    matrix24h.value = res24h
   } catch (err: unknown) {
     if (ctrl.signal.aborted) return
     errorMessage.value = extractApiErrorMessage(err, t('channelMonitorV2.loadFailed'))

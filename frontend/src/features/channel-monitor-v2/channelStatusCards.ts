@@ -47,6 +47,9 @@ export interface ChannelStatusChannel {
   dotClass: string
   state: ChannelStatusState
   buckets: MonitorMatrixBucket[]
+  /** Cache read share over the last 24 hours; null when there is no data. */
+  cacheRate24h: number | null
+  cacheRate24hText: string | null
 }
 
 /** A platform card holding the channels of one platform. */
@@ -202,15 +205,20 @@ export function buildPlatformCards(
     healthMode?: HealthDisplayMode
     includeModel?: boolean
     platformLabel?: (platform: string) => string
+    /** Cache rate per group id from a separate 24h window, keyed by group id. */
+    cacheRate24hByGroup?: Map<number, number>
   } = {},
 ): ChannelStatusPlatform[] {
   const healthMode = options.healthMode || 'overall'
   const includeModel = options.includeModel ?? false
   const labelOf = options.platformLabel || ((platform: string) => platform)
+  const cache24h = options.cacheRate24hByGroup
 
   return groupRowsByPlatform(rows).map((group) => {
     const channels = group.rows.map((row): ChannelStatusChannel => {
       const availability = row?.metrics?.availability_rate ?? null
+      const groupId = row?.group_id
+      const rate24h = groupId != null && cache24h ? cache24h.get(groupId) ?? null : null
       return {
         key: channelKey(row),
         row,
@@ -223,6 +231,8 @@ export function buildPlatformCards(
         dotClass: healthScoreClass(row.health, healthMode, row?.metrics?.request_count || 0),
         state: channelState(row),
         buckets: row?.buckets || [],
+        cacheRate24h: rate24h,
+        cacheRate24hText: rate24h == null ? null : formatMonitorPercent(rate24h),
       }
     })
     return {

@@ -265,6 +265,8 @@
         <ChannelStatusCards
           v-if="channelCards && matrix"
           :rows="matrixRows"
+          :rows-24h="matrix24h?.items || []"
+          :coverage="matrix.coverage"
           :health-mode="healthMode"
           :group-by="matrixGroupBy"
           :bucket-seconds="matrix.coverage.bucket_seconds"
@@ -578,6 +580,8 @@ const channelCards = ref(parseChannelCards(route.query.view))
 const dimensions = ref<MonitorDimensions>({ platforms: [], groups: [], models: [] })
 const snapshot = ref<MonitorSnapshot | null>(null)
 const matrix = ref<MonitorMatrixResponse | null>(null)
+// 24h window matrix, only loaded for the card view's "avg cache rate (24h)" column.
+const matrix24h = ref<MonitorMatrixResponse | null>(null)
 const modelRows = ref<MonitorModelRow[]>([])
 const errorRows = ref<MonitorErrorRow[]>([])
 const userRows = ref<MonitorUserRow[]>([])
@@ -742,13 +746,17 @@ async function loadDimensions(signal?: AbortSignal, id = sequence) {
 }
 
 async function loadMetrics(signal?: AbortSignal, id = sequence) {
-  const [nextSnapshot, nextMatrix] = await Promise.all([
+  const [nextSnapshot, nextMatrix, nextMatrix24h] = await Promise.all([
     api.getSnapshot(filter.value, isAdmin.value, signal),
     api.getMatrix(filter.value, matrixGroupBy.value, isAdmin.value, signal),
+    channelCards.value
+      ? api.getMatrix({ ...filter.value, range: '24h' }, matrixGroupBy.value, isAdmin.value, signal)
+      : Promise.resolve(null),
   ])
   if (id !== sequence) return
   snapshot.value = nextSnapshot
   matrix.value = nextMatrix
+  matrix24h.value = nextMatrix24h
   scheduleAutoRefresh()
   await loadTab(signal, id)
 }
@@ -940,7 +948,11 @@ watch(matrixGroupBy, () => {
 })
 watch(healthMode, syncQuery)
 watch(trendView, syncQuery)
-watch(channelCards, syncQuery)
+watch(channelCards, (on) => {
+  syncQuery()
+  // The 24h cache column is only fetched for the card view; reload when returning to it.
+  if (on) void reloadMetricsOnly()
+})
 watch(activeTab, () => {
   syncQuery()
   void loadTab()
