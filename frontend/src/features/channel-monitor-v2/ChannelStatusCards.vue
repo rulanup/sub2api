@@ -279,8 +279,8 @@ const rangeText = computed(() => {
 /** Equal-width bucket strip. */
 function pulseStyle(count: number) {
   return {
-    gridTemplateColumns: `repeat(${Math.max(1, count)}, minmax(4px, 1fr))`,
-    gap: '2px',
+    gridTemplateColumns: `repeat(${Math.max(1, count)}, 6px)`,
+    gap: '1px',
     height: '14px',
   }
 }

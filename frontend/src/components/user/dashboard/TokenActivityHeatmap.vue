@@ -190,7 +190,7 @@ onMounted(() => {
 .heatmap {
   display: grid;
   grid-auto-flow: column;
-  grid-auto-columns: 1fr;
+  grid-auto-columns: minmax(0, 10px);
   gap: 2px;
 }
 .heatmap-cell {
