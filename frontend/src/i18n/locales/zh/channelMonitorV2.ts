@@ -142,6 +142,8 @@ export default {
       tabV2: 'V2 数据监控配置',
       tabV1Active: 'V1 主动探测',
       tabV1History: 'V1 历史（当前模式未启用探测）',
+      subTabConfig: '聚合配置',
+      subTabChannels: '渠道状态',
     },
   },
 }

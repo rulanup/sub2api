@@ -47,7 +47,29 @@
         </div>
       </header>
 
-      <MonitorSettingsPanel v-if="adminMonitorTab === 'v2'" />
+      <div v-if="adminMonitorTab === 'v2'" class="space-y-4">
+        <div class="tabs inline-flex" role="group" :aria-label="t('channelMonitorV2.admin.tabAria')">
+          <button
+            type="button"
+            class="tab !px-3 !py-1 text-xs"
+            :class="v2SubTab === 'config' ? 'tab-active' : ''"
+            @click="v2SubTab = 'config'"
+          >
+            {{ t('channelMonitorV2.admin.subTabConfig') }}
+          </button>
+          <button
+            type="button"
+            class="tab !px-3 !py-1 text-xs"
+            :class="v2SubTab === 'channels' ? 'tab-active' : ''"
+            @click="v2SubTab = 'channels'"
+          >
+            {{ t('channelMonitorV2.admin.subTabChannels') }}
+          </button>
+        </div>
+
+        <MonitorSettingsPanel v-if="v2SubTab === 'config'" />
+        <AdminChannelStatusPanel v-else />
+      </div>
 
       <TablePageLayout v-else>
       <template #filters>
@@ -199,12 +221,15 @@ import MonitorActionsCell from '@/components/admin/monitor/MonitorActionsCell.vu
 import { getPersistedPageSize } from '@/composables/usePersistedPageSize'
 import { useChannelMonitorFormat } from '@/composables/useChannelMonitorFormat'
 import MonitorSettingsPanel from '@/features/channel-monitor-v2/MonitorSettingsPanel.vue'
+import AdminChannelStatusPanel from '@/features/channel-monitor-v2/AdminChannelStatusPanel.vue'
 import { isChannelMonitorV1Mode } from '@/utils/featureFlags'
 
 const { t } = useI18n()
 const appStore = useAppStore()
 const isV1Mode = computed(() => isChannelMonitorV1Mode())
 const adminMonitorTab = ref<'v2' | 'legacy'>(isChannelMonitorV1Mode() ? 'legacy' : 'v2')
+// V2 tab holds two sub views: the aggregation config and the channel status board.
+const v2SubTab = ref<'config' | 'channels'>('config')
 const {
   providerLabel,
   providerBadgeClass,
