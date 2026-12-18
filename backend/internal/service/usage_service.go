@@ -342,6 +342,13 @@ type userTokenActivityReader interface {
 	GetUserTokenActivity(ctx context.Context, userID int64, startTime, endTime time.Time, granularity string) (*usagestats.TokenActivity, error)
 }
 
+// userTokenActivityBucketsReader is the narrow contract for the fine-grained
+// heatmap series. Kept separate from userTokenActivityReader so existing test
+// stubs of the coarser method keep compiling.
+type userTokenActivityBucketsReader interface {
+	GetTokenActivityBuckets(ctx context.Context, userID int64, start, end time.Time, bucketSeconds int, tz string) (*usagestats.TokenActivity, error)
+}
+
 // GetUserTokenActivity returns the per-day token activity series of one user
 // together with the heatmap summary statistics.
 func (s *UsageService) GetUserTokenActivity(ctx context.Context, userID int64, startTime, endTime time.Time, granularity string) (*usagestats.TokenActivity, error) {
@@ -352,6 +359,21 @@ func (s *UsageService) GetUserTokenActivity(ctx context.Context, userID int64, s
 	activity, err := reader.GetUserTokenActivity(ctx, userID, startTime, endTime, granularity)
 	if err != nil {
 		return nil, fmt.Errorf("get user token activity: %w", err)
+	}
+	return activity, nil
+}
+
+// GetTokenActivityBuckets returns the fine-grained token activity series used
+// by the heatmap. bucketSeconds is the bucket width; a non-positive value
+// groups by calendar month.
+func (s *UsageService) GetTokenActivityBuckets(ctx context.Context, userID int64, start, end time.Time, bucketSeconds int, tz string) (*usagestats.TokenActivity, error) {
+	reader, ok := s.usageRepo.(userTokenActivityBucketsReader)
+	if !ok {
+		return nil, fmt.Errorf("usage repository does not support token activity buckets")
+	}
+	activity, err := reader.GetTokenActivityBuckets(ctx, userID, start, end, bucketSeconds, tz)
+	if err != nil {
+		return nil, fmt.Errorf("get token activity buckets: %w", err)
 	}
 	return activity, nil
 }

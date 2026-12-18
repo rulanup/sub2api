@@ -3,6 +3,7 @@ package admin
 import (
 	"encoding/json"
 	"errors"
+	"math"
 	"strconv"
 	"strings"
 	"time"
@@ -80,21 +81,38 @@ func parseOptionalBoolDashboardFilter(c *gin.Context, name string) (*bool, error
 // GET /api/v1/admin/dashboard/stats
 // GetTokenActivity handles the admin "Token activity" heatmap (site-wide).
 // GET /api/v1/admin/dashboard/token-activity?period=day|week|month|year
+// GetTokenActivity handles the admin "Token activity" heatmap (site-wide).
+// GET /api/v1/admin/dashboard/token-activity
+//
+// Accepts the same query parameters as the user endpoint: start_time, end_time,
+// timezone, granularity, slots, or the legacy period switch.
 func (h *DashboardHandler) GetTokenActivity(c *gin.Context) {
-	period := c.DefaultQuery("period", "year")
-	spec, ok := usagestats.TokenActivityPeriods[period]
+	userTZ := c.Query("timezone")
+	now := timezone.NowInUserLocation(userTZ)
+	loc := now.Location()
+
+	start, end, ok := parseAdminTokenActivityWindow(c, now, loc)
 	if !ok {
-		response.BadRequest(c, "Invalid period")
+		response.BadRequest(c, "Invalid time window")
 		return
 	}
 
-	userTZ := c.Query("timezone")
-	now := timezone.NowInUserLocation(userTZ)
-	localMidnight := timezone.StartOfDayInUserLocation(now, userTZ)
-	end := localMidnight.Add(24 * time.Hour)
-	start := end.Add(-spec.Window)
+	span := end.Sub(start)
+	bucketSeconds := resolveAdminTokenActivityBucketSeconds(c.DefaultQuery("granularity", "auto"), span)
 
-	activity, err := h.dashboardService.GetTokenActivity(c.Request.Context(), start, end, spec.Granularity)
+	if slotsStr := strings.TrimSpace(c.Query("slots")); slotsStr != "" {
+		slots, convErr := strconv.Atoi(slotsStr)
+		if convErr != nil || slots < 1 || slots > 2000 {
+			response.BadRequest(c, "Invalid slots")
+			return
+		}
+		bucketSeconds = int(span.Seconds()) / slots
+		if bucketSeconds < 1 {
+			bucketSeconds = 1
+		}
+	}
+
+	activity, err := h.dashboardService.GetTokenActivityBuckets(c.Request.Context(), start, end, bucketSeconds, userTZ)
 	if err != nil {
 		response.Error(c, 500, "Failed to get token activity")
 		return
@@ -102,25 +120,91 @@ func (h *DashboardHandler) GetTokenActivity(c *gin.Context) {
 
 	// The trailing streak must stop at today: when nobody has been active
 	// today the streak is already broken.
-	today := localMidnight.Format("2006-01-02")
-	if len(activity.Days) > 0 {
-		last := activity.Days[len(activity.Days)-1].Date
-		if len(last) > 10 {
-			last = last[:10]
-		}
+	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, loc).Format("2006-01-02")
+	if len(activity.Buckets) > 0 {
+		last := activity.Buckets[len(activity.Buckets)-1].StartTime.In(loc).Format("2006-01-02")
 		if last != today {
 			activity.Stats.CurrentStreak = 0
 		}
 	}
 
+	slots := 0
+	if bucketSeconds > 0 {
+		slots = int(math.Ceil(span.Seconds() / float64(bucketSeconds)))
+	}
+
 	response.Success(c, gin.H{
-		"period":      period,
-		"granularity": spec.Granularity,
-		"start_date":  start.Format("2006-01-02"),
-		"end_date":    end.Add(-24 * time.Hour).Format("2006-01-02"),
-		"stats":       activity.Stats,
-		"days":        activity.Days,
+		"start_time":     start,
+		"end_time":       end,
+		"granularity":    c.DefaultQuery("granularity", "auto"),
+		"bucket_seconds": bucketSeconds,
+		"slots":          slots,
+		"timezone":       userTZ,
+		"stats":          activity.Stats,
+		"buckets":        activity.Buckets,
 	})
+}
+
+var adminTokenActivityGranularitySeconds = map[string]int{
+	"1m":  60,
+	"5m":  300,
+	"15m": 900,
+	"30m": 1800,
+	"1h":  3600,
+	"1d":  86400,
+	"1w":  7 * 86400,
+}
+
+func resolveAdminTokenActivityBucketSeconds(granularity string, span time.Duration) int {
+	if granularity == "1M" {
+		return 0
+	}
+	if seconds, ok := adminTokenActivityGranularitySeconds[granularity]; ok {
+		return seconds
+	}
+	switch {
+	case span <= 2*24*time.Hour:
+		return 300
+	case span <= 31*24*time.Hour:
+		return 3600
+	default:
+		return 86400
+	}
+}
+
+func parseAdminTokenActivityTime(value string, loc *time.Location) (time.Time, error) {
+	if t, err := time.Parse(time.RFC3339, value); err == nil {
+		return t.In(loc), nil
+	}
+	return time.ParseInLocation("2006-01-02", value, loc)
+}
+
+func parseAdminTokenActivityWindow(c *gin.Context, now time.Time, loc *time.Location) (time.Time, time.Time, bool) {
+	startStr := strings.TrimSpace(c.Query("start_time"))
+	endStr := strings.TrimSpace(c.Query("end_time"))
+	if startStr != "" && endStr != "" {
+		start, err := parseAdminTokenActivityTime(startStr, loc)
+		if err != nil {
+			return time.Time{}, time.Time{}, false
+		}
+		end, err := parseAdminTokenActivityTime(endStr, loc)
+		if err != nil {
+			return time.Time{}, time.Time{}, false
+		}
+		if !end.After(start) {
+			return time.Time{}, time.Time{}, false
+		}
+		return start, end, true
+	}
+
+	period := c.DefaultQuery("period", "year")
+	window, ok := usagestats.TokenActivityPeriods[period]
+	if !ok {
+		return time.Time{}, time.Time{}, false
+	}
+	localMidnight := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, loc)
+	end := localMidnight.Add(24 * time.Hour)
+	return end.Add(-window.Window), end, true
 }
 
 func (h *DashboardHandler) GetStats(c *gin.Context) {

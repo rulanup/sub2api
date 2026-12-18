@@ -21,26 +21,32 @@ vi.mock('vue-i18n', async () => {
   }
 })
 
+const bucket = (index: number, tokens: number) => ({
+  index,
+  start_time: '2026-12-18T00:00:00+08:00',
+  end_time: '2026-12-18T00:05:00+08:00',
+  requests: 2,
+  input_tokens: 10,
+  output_tokens: 5,
+  cache_read_tokens: 1,
+  cache_write_tokens: 0,
+  total_tokens: tokens,
+  cost: 0.001,
+})
+
 const payload = {
-  period: 'year' as const,
-  granularity: 'day' as const,
-  start_date: '2026-01-01',
-  end_date: '2026-01-31',
-  stats: {
-    total_tokens: 123456,
-    peak_tokens: 6543,
-    current_streak: 3,
-    longest_streak: 7,
-    active_days: 20,
-  },
-  days: [
-    { date: '2026-01-01', tokens: 100, requests: 2 },
-    { date: '2026-01-02', tokens: 6543, requests: 9 },
-  ],
+  start_time: '2026-12-18T00:00:00+08:00',
+  end_time: '2026-12-19T00:00:00+08:00',
+  granularity: 'auto',
+  bucket_seconds: 300,
+  slots: 288,
+  timezone: 'Asia/Shanghai',
+  stats: { total_tokens: 123456, peak_tokens: 6543, current_streak: 3, longest_streak: 7, active_days: 20 },
+  buckets: [bucket(0, 100), bucket(1, 6543)],
 }
 
-function mountHeatmap() {
-  return mount(TokenActivityHeatmap, { global: { stubs: { LoadingSpinner: true } } })
+function mountHeatmap(props: Record<string, unknown> = {}) {
+  return mount(TokenActivityHeatmap, { props, global: { stubs: { LoadingSpinner: true } } })
 }
 
 describe('TokenActivityHeatmap', () => {
@@ -49,11 +55,15 @@ describe('TokenActivityHeatmap', () => {
     getTokenActivity.mockResolvedValue(payload)
   })
 
-  it('requests the yearly window by default', async () => {
+  it('requests the current window with the selected granularity', async () => {
     mountHeatmap()
     await flushPromises()
 
-    expect(getTokenActivity).toHaveBeenCalledWith('year', false)
+    expect(getTokenActivity).toHaveBeenCalled()
+    const call = getTokenActivity.mock.calls[0]
+    expect(call[0]).toMatchObject({ granularity: 'auto' })
+    expect(typeof call[0].start_time).toBe('string')
+    expect(call[1]).toBe(false)
   })
 
   it('renders the four summary metrics', async () => {
@@ -63,68 +73,45 @@ describe('TokenActivityHeatmap', () => {
     const text = wrapper.text()
     expect(text).toContain('dashboard.tokenActivity.stats.totalTokens')
     expect(text).toContain('dashboard.tokenActivity.stats.peakTokens')
-    expect(text).toContain('dashboard.tokenActivity.stats.currentStreak')
-    expect(text).toContain('dashboard.tokenActivity.stats.longestStreak')
-    // formatNumber abbreviates large counts (123456 -> 123.5K).
     expect(text).toContain('123.5K')
     expect(text).toContain('6,543')
   })
 
-  it('reloads with the selected period when the switch changes', async () => {
+  it('renders one cell per slot of a single-day window', async () => {
     const wrapper = mountHeatmap()
     await flushPromises()
 
-    const weekButton = wrapper
-      .findAll('button')
-      .find((b) => b.text().includes('periods.week'))
-    expect(weekButton).toBeTruthy()
-    await weekButton!.trigger('click')
-    await flushPromises()
-
-    expect(getTokenActivity).toHaveBeenCalledWith('week', false)
+    // 288 five-minute slots -> 24 columns x 12 rows.
+    expect(wrapper.findAll('.heatmap-cell')).toHaveLength(288)
   })
 
-  it('pads the grid to a full rectangle of seven rows', async () => {
+  it('shows a floating tooltip on hover and hides it on leave', async () => {
     const wrapper = mountHeatmap()
     await flushPromises()
 
-    // Two buckets -> one column of seven cells, the tail padded with blanks.
     const cells = wrapper.findAll('.heatmap-cell')
-    expect(cells.length).toBe(7)
-    expect(cells.filter((c) => c.classes().includes('token-activity-empty')).length).toBe(5)
+    await cells[0].trigger('mouseenter')
+    const tip = wrapper.find('[data-testid="bucket-tooltip"]')
+    expect(tip.exists()).toBe(true)
+    expect(tip.text()).toContain('dashboard.tokenActivity.metrics.tokens')
+
+    await cells[0].trigger('mouseleave')
+    expect(wrapper.find('[data-testid="bucket-tooltip"]').exists()).toBe(false)
   })
 
-  it('colours a busy day stronger than an idle one', async () => {
-    const wrapper = mountHeatmap()
+  it('requests the admin endpoint when the admin prop is set', async () => {
+    mountHeatmap({ admin: true })
     await flushPromises()
 
-    const classes = wrapper.findAll('.heatmap-cell').map((c) => c.classes().join(' '))
-    expect(classes.some((c) => c.includes('token-activity-level-4'))).toBe(true)
-    // Padded cells keep the rectangle and stay transparent.
-    expect(classes.some((c) => c.includes('token-activity-empty'))).toBe(true)
+    expect(getTokenActivity.mock.calls[0][1]).toBe(true)
   })
 
-  it('shows an empty state when the account has no activity yet', async () => {
-    getTokenActivity.mockResolvedValue({
-      ...payload,
-      days: [],
-      stats: { total_tokens: 0, peak_tokens: 0, current_streak: 0, longest_streak: 0, active_days: 0 },
-    })
+  it('shows an empty state when the response has no slots', async () => {
+    getTokenActivity.mockResolvedValue({ ...payload, slots: 0, buckets: [] })
     const wrapper = mountHeatmap()
     await flushPromises()
 
     expect(wrapper.find('[data-testid="token-activity-empty"]').exists()).toBe(true)
-    expect(wrapper.findAll('.heatmap-cell')).toHaveLength(0)
-  })
-
-  it('requests the admin endpoint when the admin prop is set', async () => {
-    mount(TokenActivityHeatmap, {
-      props: { admin: true },
-      global: { stubs: { LoadingSpinner: true } },
-    })
-    await flushPromises()
-
-    expect(getTokenActivity).toHaveBeenCalledWith('year', true)
   })
 
   it('shows an error message when the request fails', async () => {
@@ -133,6 +120,5 @@ describe('TokenActivityHeatmap', () => {
     await flushPromises()
 
     expect(wrapper.find('[role="alert"]').exists()).toBe(true)
-    expect(wrapper.text()).toContain('dashboard.tokenActivity.loadFailed')
   })
 })

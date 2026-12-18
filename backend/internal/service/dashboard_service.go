@@ -23,6 +23,16 @@ func (s *DashboardService) GetTokenActivity(ctx context.Context, startTime, endT
 	return reader.GetUserTokenActivity(ctx, 0, startTime, endTime, granularity)
 }
 
+// GetTokenActivityBuckets returns the site-wide fine-grained token activity
+// series used by the admin dashboard heatmap.
+func (s *DashboardService) GetTokenActivityBuckets(ctx context.Context, start, end time.Time, bucketSeconds int, tz string) (*usagestats.TokenActivity, error) {
+	reader, ok := s.usageRepo.(userTokenActivityBucketsReader)
+	if !ok {
+		return nil, fmt.Errorf("usage repository does not support token activity buckets")
+	}
+	return reader.GetTokenActivityBuckets(ctx, 0, start, end, bucketSeconds, tz)
+}
+
 const (
 	defaultDashboardStatsFreshTTL       = 15 * time.Second
 	defaultDashboardStatsCacheTTL       = 30 * time.Second

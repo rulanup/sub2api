@@ -20,9 +20,12 @@ import (
 type tokenActivityRepoStub struct {
 	service.UsageLogRepository
 
-	activity *usagestats.TokenActivity
-	called   bool
-	userID   int64
+	activity      *usagestats.TokenActivity
+	called        bool
+	userID        int64
+	bucketSeconds int
+	start         time.Time
+	end           time.Time
 }
 
 func (s *tokenActivityRepoStub) GetUserTokenActivity(
@@ -30,6 +33,17 @@ func (s *tokenActivityRepoStub) GetUserTokenActivity(
 ) (*usagestats.TokenActivity, error) {
 	s.called = true
 	s.userID = userID
+	return s.activity, nil
+}
+
+func (s *tokenActivityRepoStub) GetTokenActivityBuckets(
+	ctx context.Context, userID int64, start, end time.Time, bucketSeconds int, tz string,
+) (*usagestats.TokenActivity, error) {
+	s.called = true
+	s.userID = userID
+	s.bucketSeconds = bucketSeconds
+	s.start = start
+	s.end = end
 	return s.activity, nil
 }
 
@@ -45,10 +59,22 @@ func newTokenActivityTestRouter(repo *tokenActivityRepoStub) *gin.Engine {
 	return router
 }
 
-func TestTokenActivityReturnsDailySeries(t *testing.T) {
+type tokenActivityResponse struct {
+	Data struct {
+		StartTime     time.Time                        `json:"start_time"`
+		EndTime       time.Time                        `json:"end_time"`
+		Granularity   string                           `json:"granularity"`
+		BucketSeconds int                              `json:"bucket_seconds"`
+		Slots         int                              `json:"slots"`
+		Stats         usagestats.TokenActivityStats    `json:"stats"`
+		Buckets       []usagestats.TokenActivityBucket `json:"buckets"`
+	} `json:"data"`
+}
+
+func TestTokenActivityReturnsBuckets(t *testing.T) {
 	repo := &tokenActivityRepoStub{activity: &usagestats.TokenActivity{
-		Days: []usagestats.TokenActivityDay{
-			{Date: "2026-01-01", Tokens: 100, Requests: 2},
+		Buckets: []usagestats.TokenActivityBucket{
+			{Index: 0, Requests: 2, TotalTokens: 100},
 		},
 		Stats: usagestats.TokenActivityStats{TotalTokens: 100, PeakTokens: 100, ActiveDays: 1},
 	}}
@@ -62,38 +88,59 @@ func TestTokenActivityReturnsDailySeries(t *testing.T) {
 	require.True(t, repo.called)
 	require.Equal(t, int64(42), repo.userID)
 
-	var body struct {
-		Data struct {
-			Period  string                        `json:"period"`
-			Days    []usagestats.TokenActivityDay `json:"days"`
-			Stats   usagestats.TokenActivityStats `json:"stats"`
-			EndDate string                        `json:"end_date"`
-		} `json:"data"`
-	}
+	var body tokenActivityResponse
 	require.NoError(t, json.Unmarshal(recorder.Body.Bytes(), &body))
-	require.Equal(t, "year", body.Data.Period)
-	require.Len(t, body.Data.Days, 1)
+	require.Len(t, body.Data.Buckets, 1)
 	require.Equal(t, int64(100), body.Data.Stats.TotalTokens)
-	require.NotEmpty(t, body.Data.EndDate)
+	require.NotZero(t, body.Data.Slots)
 }
 
-func TestTokenActivityRejectsUnknownPeriod(t *testing.T) {
+func TestTokenActivityRejectsInvalidWindow(t *testing.T) {
 	repo := &tokenActivityRepoStub{activity: &usagestats.TokenActivity{}}
 	router := newTokenActivityTestRouter(repo)
 
 	recorder := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodGet, "/usage/dashboard/token-activity?period=decade", nil)
+	req := httptest.NewRequest(http.MethodGet,
+		"/usage/dashboard/token-activity?start_time=2026-01-02&end_time=2026-01-01", nil)
 	router.ServeHTTP(recorder, req)
 
 	require.Equal(t, http.StatusBadRequest, recorder.Code)
-	require.False(t, repo.called, "an invalid period must not trigger a query")
+	require.False(t, repo.called)
+}
+
+func TestTokenActivityResolvesGranularity(t *testing.T) {
+	repo := &tokenActivityRepoStub{activity: &usagestats.TokenActivity{}}
+	router := newTokenActivityTestRouter(repo)
+
+	recorder := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet,
+		"/usage/dashboard/token-activity?start_time=2026-01-01&end_time=2026-01-02&granularity=5m", nil)
+	router.ServeHTTP(recorder, req)
+
+	require.Equal(t, http.StatusOK, recorder.Code)
+	require.Equal(t, 300, repo.bucketSeconds)
+}
+
+func TestTokenActivitySplitsWindowBySlots(t *testing.T) {
+	repo := &tokenActivityRepoStub{activity: &usagestats.TokenActivity{}}
+	router := newTokenActivityTestRouter(repo)
+
+	recorder := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet,
+		"/usage/dashboard/token-activity?start_time=2026-01-01&end_time=2026-01-02&slots=96", nil)
+	router.ServeHTTP(recorder, req)
+
+	require.Equal(t, http.StatusOK, recorder.Code)
+	// 24h / 96 slots = 900s
+	require.Equal(t, 900, repo.bucketSeconds)
 }
 
 func TestTokenActivityResetsCurrentStreakWhenTodayIsIdle(t *testing.T) {
-	yesterday := time.Now().AddDate(0, 0, -1).Format("2006-01-02")
+	now := time.Now()
+	yesterday := time.Date(now.Year(), now.Month(), now.Day(), 12, 0, 0, 0, now.Location()).AddDate(0, 0, -1)
 	repo := &tokenActivityRepoStub{activity: &usagestats.TokenActivity{
-		Days: []usagestats.TokenActivityDay{
-			{Date: yesterday, Tokens: 100, Requests: 2},
+		Buckets: []usagestats.TokenActivityBucket{
+			{Index: 0, StartTime: yesterday, Requests: 2, TotalTokens: 100},
 		},
 		Stats: usagestats.TokenActivityStats{TotalTokens: 100, CurrentStreak: 1},
 	}}
@@ -105,11 +152,7 @@ func TestTokenActivityResetsCurrentStreakWhenTodayIsIdle(t *testing.T) {
 
 	require.Equal(t, http.StatusOK, recorder.Code)
 
-	var body struct {
-		Data struct {
-			Stats usagestats.TokenActivityStats `json:"stats"`
-		} `json:"data"`
-	}
+	var body tokenActivityResponse
 	require.NoError(t, json.Unmarshal(recorder.Body.Bytes(), &body))
 	require.Equal(t, 0, body.Data.Stats.CurrentStreak, "a day without activity breaks the streak")
 }

@@ -97,14 +97,36 @@ export interface TokenActivityStats {
 /** The window the heatmap covers. */
 export type TokenActivityPeriod = 'day' | 'week' | 'month' | 'year'
 
+export interface TokenActivityBucket {
+  index: number
+  start_time: string
+  end_time: string
+  requests: number
+  input_tokens: number
+  output_tokens: number
+  cache_read_tokens: number
+  cache_write_tokens: number
+  total_tokens: number
+  cost: number
+}
+
 export interface TokenActivityResponse {
-  period: TokenActivityPeriod
-  /** Width of one bucket: "hour" for day/week periods, "day" for month/year. */
-  granularity: 'hour' | 'day'
-  start_date: string
-  end_date: string
+  start_time: string
+  end_time: string
+  granularity: string
+  bucket_seconds: number
+  slots: number
+  timezone: string
   stats: TokenActivityStats
-  days: TokenActivityDay[]
+  buckets: TokenActivityBucket[]
+}
+
+export interface TokenActivityParams {
+  start_time: string
+  end_time: string
+  granularity?: string
+  slots?: number
+  timezone?: string
 }
 
 export interface ModelStatsResponse {
@@ -307,12 +329,12 @@ export async function getDashboardTrend(params?: TrendParams): Promise<TrendResp
  * @param period - How far back the daily series reaches
  */
 export async function getTokenActivity(
-  period: TokenActivityPeriod = 'year',
+  params: TokenActivityParams,
   admin = false,
 ): Promise<TokenActivityResponse> {
   const path = admin ? '/admin/dashboard/token-activity' : '/usage/dashboard/token-activity'
   const { data } = await apiClient.get<TokenActivityResponse>(path, {
-    params: { period, timezone: getBrowserTimeZone() },
+    params: { ...params, timezone: params.timezone || getBrowserTimeZone() },
   })
   return data
 }

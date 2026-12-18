@@ -122,12 +122,29 @@ var TokenActivityPeriods = map[string]TokenActivityPeriodSpec{
 	"year":  {Window: 365 * 24 * time.Hour, Granularity: "day"},
 }
 
+// TokenActivityBucket is one time bucket of token activity. StartTime and
+// EndTime delimit the half-open interval [StartTime, EndTime) the bucket covers.
+type TokenActivityBucket struct {
+	Index            int       `json:"index"`
+	StartTime        time.Time `json:"start_time"`
+	EndTime          time.Time `json:"end_time"`
+	Requests         int64     `json:"requests"`
+	InputTokens      int64     `json:"input_tokens"`
+	OutputTokens     int64     `json:"output_tokens"`
+	CacheReadTokens  int64     `json:"cache_read_tokens"`
+	CacheWriteTokens int64     `json:"cache_write_tokens"`
+	TotalTokens      int64     `json:"total_tokens"`
+	Cost             float64   `json:"cost"`
+}
+
 // TokenActivity is the full payload behind the "Token activity" heatmap.
 type TokenActivity struct {
 	// Granularity is "day" or "hour": the width of one bucket in Days.
 	Granularity string             `json:"granularity"`
 	Stats       TokenActivityStats `json:"stats"`
 	Days        []TokenActivityDay `json:"days"`
+	// Buckets carries the fine-grained series (minute/hour/day buckets).
+	Buckets []TokenActivityBucket `json:"buckets"`
 }
 
 // ComputeTokenActivityStats derives the heatmap summary metrics from a daily
