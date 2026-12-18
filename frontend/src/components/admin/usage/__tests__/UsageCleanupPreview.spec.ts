@@ -69,10 +69,10 @@ it('shows the active cleanup scope on open, after edits and on confirmation', as
   })
 })
 
-const sync = ' · usage.type: usage.sync'
-const stream = ' · usage.type: usage.stream'
-const balance = ' · admin.usage.billingType: admin.usage.billingTypeBalance'
-const subscription = ' · admin.usage.billingType: admin.usage.billingTypeSubscription'
+const sync = '、usage.type: usage.sync'
+const stream = '、usage.type: usage.stream'
+const balance = '、admin.usage.billingType: admin.usage.billingTypeBalance'
+const subscription = '、admin.usage.billingType: admin.usage.billingTypeSubscription'
 
 it.each<[AdminUsageQueryParams, string, boolean?]>([
   [{}, ''],
@@ -91,7 +91,7 @@ it.each<[AdminUsageQueryParams, string, boolean?]>([
   })
   await wrapper.setProps({ show: true })
   const scope = `admin.usage.cleanup.range: 2026-09-01 – 2026-09-02 (${timezone})` +
-    ' · usage.model: test-model · admin.usage.userFilter #11 · admin.usage.group #44' + suffix
+    '、usage.model: test-model、admin.usage.userFilter #11、admin.usage.group #44' + suffix
   await wrapper.get('button.btn-danger').trigger('click')
   const confirmation = wrapper.findAll('[role="dialog"]')[1]
   expect(confirmation.get('p.break-words').text()).toBe(scope)

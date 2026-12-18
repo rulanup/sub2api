@@ -35,7 +35,7 @@
     />
     <div
       v-if="balanceText"
-      class="truncate text-[10px] text-gray-500 dark:text-gray-400"
+      class="truncate text-xs text-gray-500 dark:text-gray-400"
       data-testid="ollama-cloud-balance"
     >
       {{ balanceLabel }}
@@ -43,7 +43,7 @@
     <!-- credits 模式标注快照新鲜度（余额是采样值，不是实时值）。 -->
     <div
       v-if="isCredits && snapshotTimeLabel"
-      class="truncate text-[10px] text-gray-400 dark:text-dark-500"
+      class="truncate text-xs text-gray-400 dark:text-dark-500"
       data-testid="ollama-cloud-snapshot-time"
     >
       {{ snapshotTimeLabel }}
@@ -77,7 +77,7 @@
   <!-- 不合格：展示后端原因码的可解释提示，而不是空白占位。 -->
   <span
     v-else-if="eligibleReasonLabel"
-    class="inline-block max-w-full truncate text-[10px] text-amber-600 dark:text-amber-400"
+    class="inline-block max-w-full truncate text-xs text-amber-600 dark:text-amber-400"
     :title="eligibleReasonLabel"
     data-testid="ollama-cloud-usage-ineligible"
   >{{ eligibleReasonLabel }}</span>

@@ -157,7 +157,7 @@ describe('AccountUsageCell', () => {
     await flushPromises()
     expect(wrapper.text()).toContain('56 req')
     expect(wrapper.find('[title="usage.accountBilled"]').text()).toBe('A $2.63')
-    expect(wrapper.find('[title="usage.userBilled"]').text()).toBe('· U $0.00')
+    expect(wrapper.find('[title="usage.userBilled"]').text()).toBe('U $0.00')
     wrapper.unmount()
   })
 

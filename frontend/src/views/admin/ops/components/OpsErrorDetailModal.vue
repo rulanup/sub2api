@@ -32,7 +32,7 @@
           v-if="!isUpstreamError(detail) || (errorType !== 'upstream' && (detail.user_email || detail.user_id != null))"
           class="rounded-xl bg-gray-50 p-4 dark:bg-dark-900"
         >
-          <div class="text-xs font-bold uppercase tracking-wider text-gray-400">
+          <div class="text-xs font-medium text-gray-500 dark:text-gray-400">
             {{ t('admin.ops.errorDetail.user') }}
           </div>
           <div class="mt-1 text-sm font-medium text-gray-900 dark:text-white">
@@ -41,7 +41,7 @@
         </div>
 
         <div v-if="isUpstreamError(detail)" class="rounded-xl bg-gray-50 p-4 dark:bg-dark-900">
-          <div class="text-xs font-bold uppercase tracking-wider text-gray-400">{{ t('admin.ops.errorDetail.account') }}</div>
+          <div class="text-xs font-medium text-gray-500 dark:text-gray-400">{{ t('admin.ops.errorDetail.account') }}</div>
           <div class="mt-1 text-sm font-medium text-gray-900 dark:text-white">
             {{ detail.account_name || (detail.account_id != null ? String(detail.account_id) : '—') }}
           </div>
@@ -141,7 +141,7 @@
         class="rounded-xl bg-gray-50 p-6 dark:bg-dark-900"
         data-testid="error-detail-reported-headers"
       >
-        <h3 class="text-sm font-black uppercase tracking-wider text-gray-900 dark:text-white">{{ t('admin.ops.errorDetail.reportedHeaders.title') }}</h3>
+        <h3 class="text-sm font-semibold text-gray-900 dark:text-white">{{ t('admin.ops.errorDetail.reportedHeaders.title') }}</h3>
         <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">{{ t('admin.ops.errorDetail.reportedHeaders.hint') }}</p>
         <div class="mt-4 space-y-3">
           <div
@@ -167,7 +167,7 @@
                 <span class="min-w-0 flex-1 break-all font-mono text-sm font-medium text-gray-900 dark:text-white">{{ header.value }}</span>
                 <button
                   type="button"
-                  class="flex-shrink-0 rounded-md px-2 py-1 text-[10px] font-bold text-primary-700 transition-colors hover:bg-primary-50 dark:text-primary-200 dark:hover:bg-dark-700"
+                  class="flex-shrink-0 rounded-md px-2 py-1 text-xs font-bold text-primary-700 transition-colors hover:bg-primary-50 dark:text-primary-200 dark:hover:bg-dark-700"
                   @click="copyReportedHeader(header.name, header.value)"
                 >
                   {{ t('admin.ops.errorDetail.reportedHeaders.copy') }}

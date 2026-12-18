@@ -364,7 +364,7 @@ const cleanupScope = computed(() => {
     payload.group_id && `${t('admin.usage.group')} #${payload.group_id}`,
     hasRequestType && `${t('usage.type')}: ${t(requestTypeLabelKey(resolveUsageRequestType(payload)))}`,
     payload.billing_type != null && `${t('admin.usage.billingType')}: ${billingTypes[payload.billing_type] ?? payload.billing_type}`
-  ].filter(Boolean).join(' · ')
+  ].filter(Boolean).join('、')
 })
 
 const submitCleanup = async () => {
