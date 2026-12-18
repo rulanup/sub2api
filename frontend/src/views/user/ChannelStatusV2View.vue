@@ -571,9 +571,10 @@ const activeTab = ref<Tab>(parseTab(route.query.tab, showUserRanking.value))
 const matrixGroupBy = ref<MonitorMatrixGroupBy>(parseMatrixGroupBy(route.query.group_by))
 const healthMode = ref<HealthMode>(parseHealthMode(route.query.health_mode))
 const trendView = ref<TrendView>(parseTrendView(route.query.trend_view))
-// Channel cards replace the pulse matrix with a per-platform card layout that
-// surfaces the group multiplier and per-interval detail.
-const channelCards = ref(false)
+// Channel cards are the default view: a per-platform card layout that surfaces
+// the group multiplier and per-interval detail. The pulse matrix and line
+// chart stay available as alternate projections of the same matrix data.
+const channelCards = ref(parseChannelCards(route.query.view))
 const dimensions = ref<MonitorDimensions>({ platforms: [], groups: [], models: [] })
 const snapshot = ref<MonitorSnapshot | null>(null)
 const matrix = ref<MonitorMatrixResponse | null>(null)
@@ -708,6 +709,10 @@ function parseHealthMode(value: unknown): HealthMode {
 function parseTrendView(value: unknown): TrendView {
   return value === 'line' ? 'line' : 'pulse'
 }
+/** URL ?view=channels selects the card board; anything else keeps the classic views. */
+function parseChannelCards(value: unknown): boolean {
+  return value === 'channels'
+}
 function syncQuery() {
   void router.replace({
     query: {
@@ -718,6 +723,7 @@ function syncQuery() {
       group_by: matrixGroupBy.value,
       health_mode: healthMode.value,
       trend_view: trendView.value === 'line' ? 'line' : undefined,
+      view: channelCards.value ? 'channels' : undefined,
       tab: activeTab.value,
     },
   })
@@ -934,6 +940,7 @@ watch(matrixGroupBy, () => {
 })
 watch(healthMode, syncQuery)
 watch(trendView, syncQuery)
+watch(channelCards, syncQuery)
 watch(activeTab, () => {
   syncQuery()
   void loadTab()
