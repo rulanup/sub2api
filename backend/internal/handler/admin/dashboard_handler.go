@@ -78,6 +78,51 @@ func parseOptionalBoolDashboardFilter(c *gin.Context, name string) (*bool, error
 
 // GetStats handles getting dashboard statistics
 // GET /api/v1/admin/dashboard/stats
+// GetTokenActivity handles the admin "Token activity" heatmap (site-wide).
+// GET /api/v1/admin/dashboard/token-activity?period=day|week|month|year
+func (h *DashboardHandler) GetTokenActivity(c *gin.Context) {
+	period := c.DefaultQuery("period", "year")
+	spec, ok := usagestats.TokenActivityPeriods[period]
+	if !ok {
+		response.BadRequest(c, "Invalid period")
+		return
+	}
+
+	userTZ := c.Query("timezone")
+	now := timezone.NowInUserLocation(userTZ)
+	localMidnight := timezone.StartOfDayInUserLocation(now, userTZ)
+	end := localMidnight.Add(24 * time.Hour)
+	start := end.Add(-spec.Window)
+
+	activity, err := h.dashboardService.GetTokenActivity(c.Request.Context(), start, end, spec.Granularity)
+	if err != nil {
+		response.Error(c, 500, "Failed to get token activity")
+		return
+	}
+
+	// The trailing streak must stop at today: when nobody has been active
+	// today the streak is already broken.
+	today := localMidnight.Format("2006-01-02")
+	if len(activity.Days) > 0 {
+		last := activity.Days[len(activity.Days)-1].Date
+		if len(last) > 10 {
+			last = last[:10]
+		}
+		if last != today {
+			activity.Stats.CurrentStreak = 0
+		}
+	}
+
+	response.Success(c, gin.H{
+		"period":      period,
+		"granularity": spec.Granularity,
+		"start_date":  start.Format("2006-01-02"),
+		"end_date":    end.Add(-24 * time.Hour).Format("2006-01-02"),
+		"stats":       activity.Stats,
+		"days":        activity.Days,
+	})
+}
+
 func (h *DashboardHandler) GetStats(c *gin.Context) {
 	stats, err := h.dashboardService.GetDashboardStats(c.Request.Context())
 	if err != nil {

@@ -17,7 +17,7 @@ func TestComputeTokenActivityStats(t *testing.T) {
 		{Date: "2026-01-08", Tokens: 10, Requests: 1},
 	}
 
-	stats := computeTokenActivityStats(days)
+	stats := usagestats.ComputeTokenActivityStats(days)
 	require.Equal(t, int64(1060), stats.TotalTokens)
 	require.Equal(t, int64(400), stats.PeakTokens)
 	require.Equal(t, 6, stats.ActiveDays)
@@ -35,14 +35,14 @@ func TestComputeTokenActivityStatsBreaksStreakOnGap(t *testing.T) {
 		{Date: "2026-01-04", Tokens: 10, Requests: 1},
 	}
 
-	stats := computeTokenActivityStats(days)
+	stats := usagestats.ComputeTokenActivityStats(days)
 	require.Equal(t, 2, stats.LongestStreak)
 	// The trailing run only covers the single day before the window ends.
 	require.Equal(t, 1, stats.CurrentStreak)
 }
 
 func TestComputeTokenActivityStatsEmpty(t *testing.T) {
-	stats := computeTokenActivityStats(nil)
+	stats := usagestats.ComputeTokenActivityStats(nil)
 	require.Equal(t, int64(0), stats.TotalTokens)
 	require.Equal(t, int64(0), stats.PeakTokens)
 	require.Equal(t, 0, stats.CurrentStreak)
@@ -56,7 +56,7 @@ func TestComputeTokenActivityStatsIgnoresUnparseableDates(t *testing.T) {
 		{Date: "2026-01-01", Tokens: 20, Requests: 1},
 	}
 
-	stats := computeTokenActivityStats(days)
+	stats := usagestats.ComputeTokenActivityStats(days)
 	require.Equal(t, int64(30), stats.TotalTokens)
 	// The broken date cannot anchor a streak, so each day stands alone.
 	require.Equal(t, 1, stats.LongestStreak)

@@ -8,30 +8,42 @@ import (
 	"github.com/Wei-Shaw/sub2api/internal/pkg/usagestats"
 )
 
-// TokenActivityDay is one calendar day of token activity.
+// TokenActivityDay is one bucket of token activity (a day or an hour).
 type TokenActivityDay = usagestats.TokenActivityDay
 
-// GetUserTokenActivity returns the per-day token totals of one user across
-// [startTime, endTime) together with the summary statistics the heatmap
-// header needs (total, peak, current and longest active-day streak).
+// tokenActivityDateFormats maps the bucket granularity to a PostgreSQL TO_CHAR
+// pattern. Both patterns sort chronologically as plain strings.
+var tokenActivityDateFormats = map[string]string{
+	"day":  "YYYY-MM-DD",
+	"hour": "YYYY-MM-DD HH24:00",
+}
+
+// GetUserTokenActivity returns the per-bucket token totals across
+// [startTime, endTime) together with the summary statistics the heatmap header
+// needs (total, peak, current and longest active-day streak).
 //
-// A day counts as active when it carries at least one billed request. Rows
+// A bucket counts as active when it carries at least one billed request. Rows
 // without any charge (failed requests leave a zero-token placeholder behind)
 // are filtered out so an idle-but-failing day does not count as activity.
 //
-// Days are grouped in the configured usage timezone so the calendar days
+// A non-positive userID means "all users": the admin dashboard renders the
+// same heatmap for the whole site.
+//
+// Buckets are grouped in the configured usage timezone so the calendar days
 // match what the user sees; this mirrors GetDailyStatsAggregated.
-func (r *usageLogRepository) GetUserTokenActivity(ctx context.Context, userID int64, startTime, endTime time.Time) (*usagestats.TokenActivity, error) {
-	if userID <= 0 {
-		return &usagestats.TokenActivity{Days: []usagestats.TokenActivityDay{}}, nil
+func (r *usageLogRepository) GetUserTokenActivity(ctx context.Context, userID int64, startTime, endTime time.Time, granularity string) (*usagestats.TokenActivity, error) {
+	dateFormat, ok := tokenActivityDateFormats[granularity]
+	if !ok {
+		granularity = "day"
+		dateFormat = tokenActivityDateFormats[granularity]
 	}
 
 	rows, err := r.sql.QueryContext(ctx, `
-		SELECT TO_CHAR(created_at AT TIME ZONE $4, 'YYYY-MM-DD') AS date,
+		SELECT TO_CHAR(created_at AT TIME ZONE $4, '`+dateFormat+`') AS date,
 		       COUNT(*) AS requests,
 		       COALESCE(SUM(input_tokens + output_tokens + cache_creation_tokens + cache_read_tokens), 0) AS tokens
 		FROM usage_logs
-		WHERE user_id = $1 AND created_at >= $2 AND created_at < $3
+		WHERE ($1 = 0 OR user_id = $1) AND created_at >= $2 AND created_at < $3
 		  AND actual_cost > 0
 		GROUP BY 1
 		ORDER BY 1
@@ -53,72 +65,38 @@ func (r *usageLogRepository) GetUserTokenActivity(ctx context.Context, userID in
 		return nil, fmt.Errorf("iterate user token activity: %w", err)
 	}
 
-	return &usagestats.TokenActivity{Days: days, Stats: computeTokenActivityStats(days)}, nil
+	return &usagestats.TokenActivity{
+		Granularity: granularity,
+		Days:        days,
+		Stats:       usagestats.ComputeTokenActivityStats(tokenActivityDaysForStats(days, granularity)),
+	}, nil
 }
 
-// computeTokenActivityStats derives the header metrics from the daily series.
-// The series is sorted by date ascending and contains only days that carried
-// traffic, so a missing calendar day breaks a streak instead of being skipped.
-func computeTokenActivityStats(days []usagestats.TokenActivityDay) usagestats.TokenActivityStats {
-	stats := usagestats.TokenActivityStats{}
-	if len(days) == 0 {
-		return stats
+// tokenActivityDaysForStats collapses hour buckets into days before the streak
+// maths, because a streak is measured in calendar days.
+func tokenActivityDaysForStats(days []usagestats.TokenActivityDay, granularity string) []usagestats.TokenActivityDay {
+	if granularity != "hour" {
+		return days
 	}
-
-	// Streaks need the calendar distance between neighbours, so parse dates once.
-	parsed := make([]time.Time, len(days))
-	for i, day := range days {
-		if t, err := time.Parse("2006-01-02", day.Date); err == nil {
-			parsed[i] = t
+	byDay := make(map[string]*usagestats.TokenActivityDay)
+	order := make([]string, 0, len(days))
+	for _, day := range days {
+		key := day.Date
+		if len(key) > 10 {
+			key = key[:10]
 		}
+		bucket, ok := byDay[key]
+		if !ok {
+			bucket = &usagestats.TokenActivityDay{Date: key}
+			byDay[key] = bucket
+			order = append(order, key)
+		}
+		bucket.Tokens += day.Tokens
+		bucket.Requests += day.Requests
 	}
-
-	run := 0
-	var previous time.Time
-	for i, day := range days {
-		stats.TotalTokens += day.Tokens
-		if day.Tokens > stats.PeakTokens {
-			stats.PeakTokens = day.Tokens
-		}
-		if day.Requests > 0 {
-			stats.ActiveDays++
-		}
-
-		if parsed[i].IsZero() {
-			// Unparseable dates cannot anchor a streak; treat them as isolated days.
-			run = 0
-			previous = time.Time{}
-			continue
-		}
-		if !previous.IsZero() && parsed[i].Sub(previous) == 24*time.Hour {
-			run++
-		} else {
-			run = 1
-		}
-		if run > stats.LongestStreak {
-			stats.LongestStreak = run
-		}
-		previous = parsed[i]
+	out := make([]usagestats.TokenActivityDay, 0, len(order))
+	for _, key := range order {
+		out = append(out, *byDay[key])
 	}
-
-	// The current streak is the trailing run of consecutive active days at the
-	// end of the window: walk back from the last day while the calendar
-	// distance to the next day stays exactly one day.
-	trailing := 0
-	for i := len(parsed) - 1; i >= 0; i-- {
-		if parsed[i].IsZero() {
-			break
-		}
-		if trailing > 0 {
-			// The neighbour already accepted into the run is the next index.
-			next := parsed[i+1]
-			if next.Sub(parsed[i]) != 24*time.Hour {
-				break
-			}
-		}
-		trailing++
-	}
-	stats.CurrentStreak = trailing
-
-	return stats
+	return out
 }

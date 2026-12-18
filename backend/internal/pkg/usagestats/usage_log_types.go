@@ -104,10 +104,98 @@ type TokenActivityStats struct {
 	ActiveDays int `json:"active_days"`
 }
 
+// TokenActivityPeriodSpec describes one heatmap period: how far back it
+// reaches and how wide a single cell is.
+type TokenActivityPeriodSpec struct {
+	Window      time.Duration
+	Granularity string
+}
+
+// TokenActivityPeriods maps the dashboard period switch to its heatmap window.
+// The grid is always a rectangle, so the granularity follows the period:
+// day → 24 hourly cells, week → 168 hourly cells, month → 30 daily cells,
+// year → 365 daily cells.
+var TokenActivityPeriods = map[string]TokenActivityPeriodSpec{
+	"day":   {Window: 24 * time.Hour, Granularity: "hour"},
+	"week":  {Window: 7 * 24 * time.Hour, Granularity: "hour"},
+	"month": {Window: 30 * 24 * time.Hour, Granularity: "day"},
+	"year":  {Window: 365 * 24 * time.Hour, Granularity: "day"},
+}
+
 // TokenActivity is the full payload behind the "Token activity" heatmap.
 type TokenActivity struct {
-	Stats TokenActivityStats `json:"stats"`
-	Days  []TokenActivityDay `json:"days"`
+	// Granularity is "day" or "hour": the width of one bucket in Days.
+	Granularity string             `json:"granularity"`
+	Stats       TokenActivityStats `json:"stats"`
+	Days        []TokenActivityDay `json:"days"`
+}
+
+// ComputeTokenActivityStats derives the heatmap summary metrics from a daily
+// series. The series must be sorted by date ascending and contain only days
+// that carried traffic, so a missing calendar day breaks a streak instead of
+// being skipped.
+func ComputeTokenActivityStats(days []TokenActivityDay) TokenActivityStats {
+	stats := TokenActivityStats{}
+	if len(days) == 0 {
+		return stats
+	}
+
+	// Streaks need the calendar distance between neighbours, so parse dates once.
+	parsed := make([]time.Time, len(days))
+	for i, day := range days {
+		if t, err := time.Parse("2006-01-02", day.Date); err == nil {
+			parsed[i] = t
+		}
+	}
+
+	run := 0
+	var previous time.Time
+	for i, day := range days {
+		stats.TotalTokens += day.Tokens
+		if day.Tokens > stats.PeakTokens {
+			stats.PeakTokens = day.Tokens
+		}
+		if day.Requests > 0 {
+			stats.ActiveDays++
+		}
+
+		if parsed[i].IsZero() {
+			// Unparseable dates cannot anchor a streak; treat them as isolated days.
+			run = 0
+			previous = time.Time{}
+			continue
+		}
+		if !previous.IsZero() && parsed[i].Sub(previous) == 24*time.Hour {
+			run++
+		} else {
+			run = 1
+		}
+		if run > stats.LongestStreak {
+			stats.LongestStreak = run
+		}
+		previous = parsed[i]
+	}
+
+	// The current streak is the trailing run of consecutive active days at the
+	// end of the window: walk back from the last day while the calendar
+	// distance to the next day stays exactly one day.
+	trailing := 0
+	for i := len(parsed) - 1; i >= 0; i-- {
+		if parsed[i].IsZero() {
+			break
+		}
+		if trailing > 0 {
+			// The neighbour already accepted into the run is the next index.
+			next := parsed[i+1]
+			if next.Sub(parsed[i]) != 24*time.Hour {
+				break
+			}
+		}
+		trailing++
+	}
+	stats.CurrentStreak = trailing
+
+	return stats
 }
 
 // TrendDataPoint represents a single point in trend data

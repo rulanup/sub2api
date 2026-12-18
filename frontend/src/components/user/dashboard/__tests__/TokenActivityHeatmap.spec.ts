@@ -23,6 +23,7 @@ vi.mock('vue-i18n', async () => {
 
 const payload = {
   period: 'year' as const,
+  granularity: 'day' as const,
   start_date: '2026-01-01',
   end_date: '2026-01-31',
   stats: {
@@ -52,7 +53,7 @@ describe('TokenActivityHeatmap', () => {
     mountHeatmap()
     await flushPromises()
 
-    expect(getTokenActivity).toHaveBeenCalledWith('year')
+    expect(getTokenActivity).toHaveBeenCalledWith('year', false)
   })
 
   it('renders the four summary metrics', async () => {
@@ -80,25 +81,37 @@ describe('TokenActivityHeatmap', () => {
     await weekButton!.trigger('click')
     await flushPromises()
 
-    expect(getTokenActivity).toHaveBeenCalledWith('week')
+    expect(getTokenActivity).toHaveBeenCalledWith('week', false)
   })
 
-  it('renders one calendar cell per day of the window', async () => {
+  it('pads the grid to a full rectangle of seven rows', async () => {
     const wrapper = mountHeatmap()
     await flushPromises()
 
-    // January 2026 spans five Monday-first weeks; the grid always has full weeks.
-    const cells = wrapper.findAll('.rounded-sm')
-    expect(cells.length).toBeGreaterThan(28)
+    // Two buckets -> one column of seven cells, the tail padded with blanks.
+    const cells = wrapper.findAll('.heatmap-cell')
+    expect(cells.length).toBe(7)
+    expect(cells.filter((c) => c.classes().includes('token-activity-empty')).length).toBe(5)
   })
 
   it('colours a busy day stronger than an idle one', async () => {
     const wrapper = mountHeatmap()
     await flushPromises()
 
-    const classes = wrapper.findAll('.rounded-sm').map((c) => c.classes().join(' '))
+    const classes = wrapper.findAll('.heatmap-cell').map((c) => c.classes().join(' '))
     expect(classes.some((c) => c.includes('token-activity-level-4'))).toBe(true)
-    expect(classes.some((c) => c.includes('token-activity-level-0'))).toBe(true)
+    // Padded cells keep the rectangle and stay transparent.
+    expect(classes.some((c) => c.includes('token-activity-empty'))).toBe(true)
+  })
+
+  it('requests the admin endpoint when the admin prop is set', async () => {
+    mount(TokenActivityHeatmap, {
+      props: { admin: true },
+      global: { stubs: { LoadingSpinner: true } },
+    })
+    await flushPromises()
+
+    expect(getTokenActivity).toHaveBeenCalledWith('year', true)
   })
 
   it('shows an error message when the request fails', async () => {

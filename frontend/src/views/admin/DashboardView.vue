@@ -167,6 +167,9 @@
           </div>
         </section>
 
+        <!-- Token Activity Heatmap (site-wide) -->
+        <TokenActivityHeatmap admin />
+
         <!-- Charts Section -->
         <div class="space-y-6">
           <!-- Date Range Filter -->
@@ -273,6 +276,7 @@ import DateRangePicker from '@/components/common/DateRangePicker.vue'
 import Select from '@/components/common/Select.vue'
 import ModelDistributionChart from '@/components/charts/ModelDistributionChart.vue'
 import TokenUsageTrend from '@/components/charts/TokenUsageTrend.vue'
+import TokenActivityHeatmap from '@/components/user/dashboard/TokenActivityHeatmap.vue'
 import { useBatchImageAccess } from '@/composables/useBatchImageAccess'
 
 import {

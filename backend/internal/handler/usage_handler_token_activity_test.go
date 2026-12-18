@@ -26,7 +26,7 @@ type tokenActivityRepoStub struct {
 }
 
 func (s *tokenActivityRepoStub) GetUserTokenActivity(
-	ctx context.Context, userID int64, startTime, endTime time.Time,
+	ctx context.Context, userID int64, startTime, endTime time.Time, granularity string,
 ) (*usagestats.TokenActivity, error) {
 	s.called = true
 	s.userID = userID

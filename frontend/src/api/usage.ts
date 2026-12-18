@@ -99,6 +99,8 @@ export type TokenActivityPeriod = 'day' | 'week' | 'month' | 'year'
 
 export interface TokenActivityResponse {
   period: TokenActivityPeriod
+  /** Width of one bucket: "hour" for day/week periods, "day" for month/year. */
+  granularity: 'hour' | 'day'
   start_date: string
   end_date: string
   stats: TokenActivityStats
@@ -306,8 +308,10 @@ export async function getDashboardTrend(params?: TrendParams): Promise<TrendResp
  */
 export async function getTokenActivity(
   period: TokenActivityPeriod = 'year',
+  admin = false,
 ): Promise<TokenActivityResponse> {
-  const { data } = await apiClient.get<TokenActivityResponse>('/usage/dashboard/token-activity', {
+  const path = admin ? '/admin/dashboard/token-activity' : '/usage/dashboard/token-activity'
+  const { data } = await apiClient.get<TokenActivityResponse>(path, {
     params: { period, timezone: getBrowserTimeZone() },
   })
   return data

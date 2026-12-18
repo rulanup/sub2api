@@ -13,6 +13,16 @@ import (
 	"github.com/Wei-Shaw/sub2api/internal/pkg/usagestats"
 )
 
+// GetTokenActivity returns the site-wide per-day token activity series used by
+// the admin dashboard heatmap.
+func (s *DashboardService) GetTokenActivity(ctx context.Context, startTime, endTime time.Time, granularity string) (*usagestats.TokenActivity, error) {
+	reader, ok := s.usageRepo.(userTokenActivityReader)
+	if !ok {
+		return nil, fmt.Errorf("usage repository does not support token activity")
+	}
+	return reader.GetUserTokenActivity(ctx, 0, startTime, endTime, granularity)
+}
+
 const (
 	defaultDashboardStatsFreshTTL       = 15 * time.Second
 	defaultDashboardStatsCacheTTL       = 30 * time.Second

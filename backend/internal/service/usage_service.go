@@ -339,17 +339,17 @@ func (s *UsageService) GetUsageTrendWithFilters(ctx context.Context, startTime, 
 // activity heatmap needs. Keeping it separate from UsageLogRepository avoids
 // breaking every repository stub that implements the wide interface.
 type userTokenActivityReader interface {
-	GetUserTokenActivity(ctx context.Context, userID int64, startTime, endTime time.Time) (*usagestats.TokenActivity, error)
+	GetUserTokenActivity(ctx context.Context, userID int64, startTime, endTime time.Time, granularity string) (*usagestats.TokenActivity, error)
 }
 
 // GetUserTokenActivity returns the per-day token activity series of one user
 // together with the heatmap summary statistics.
-func (s *UsageService) GetUserTokenActivity(ctx context.Context, userID int64, startTime, endTime time.Time) (*usagestats.TokenActivity, error) {
+func (s *UsageService) GetUserTokenActivity(ctx context.Context, userID int64, startTime, endTime time.Time, granularity string) (*usagestats.TokenActivity, error) {
 	reader, ok := s.usageRepo.(userTokenActivityReader)
 	if !ok {
 		return nil, fmt.Errorf("usage repository does not support token activity")
 	}
-	activity, err := reader.GetUserTokenActivity(ctx, userID, startTime, endTime)
+	activity, err := reader.GetUserTokenActivity(ctx, userID, startTime, endTime, granularity)
 	if err != nil {
 		return nil, fmt.Errorf("get user token activity: %w", err)
 	}
